@@ -156,7 +156,7 @@ class ViolationDetector:
         kd_limit = getattr(config, "KD_LIMIT", 0.0)
         kd_min_kills = getattr(config, "KD_MIN_KILLS", 20)
         if kills is not None and deaths is not None and kd_limit > 0.0:
-            if kills >= kd_min_kills:
+            if kills > kd_min_kills:
                 kd = kills / deaths if deaths > 0 else float(kills)
                 if kd > kd_limit:
                     reason = f"KD超标 (击杀{kills}人,死亡{deaths}次,kd为{kd:.1f},超过{kd_min_kills}杀起算{kd_limit}kd标准)"
