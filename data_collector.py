@@ -153,7 +153,6 @@ class GameDataCollector:
     @staticmethod
     def _is_equipment_region_visible(region: np.ndarray) -> bool:
         """判断装备区域是否有黑底浅色文字特征。"""
-
         if region is None or region.size == 0:
             return False
 
@@ -167,53 +166,21 @@ class GameDataCollector:
         high_value = float(np.percentile(gray, 90))
         contrast = high_value - low_value
 
-        light_threshold = int(
-            getattr(
-                config,
-                "EQUIPMENT_REGION_LIGHT_PIXEL_THRESHOLD",
-                170,
-            )
-        )
-        dark_threshold = int(
-            getattr(
-                config,
-                "EQUIPMENT_REGION_DARK_PIXEL_THRESHOLD",
-                110,
-            )
-        )
+        light_threshold = int(getattr(config, "EQUIPMENT_REGION_LIGHT_PIXEL_THRESHOLD", 170))
+        dark_threshold = int(getattr(config, "EQUIPMENT_REGION_DARK_PIXEL_THRESHOLD", 110))
 
-        light_ratio = float(
-            np.count_nonzero(gray >= light_threshold)
-        ) / gray.size
-        dark_ratio = float(
-            np.count_nonzero(gray <= dark_threshold)
-        ) / gray.size
+        light_ratio = float(np.count_nonzero(gray >= light_threshold)) / gray.size
+        dark_ratio = float(np.count_nonzero(gray <= dark_threshold)) / gray.size
 
-        min_std = float(
-            getattr(config, "EQUIPMENT_REGION_MIN_GRAY_STD", 12.0)
-        )
-        min_contrast = float(
-            getattr(config, "EQUIPMENT_REGION_MIN_CONTRAST", 35.0)
-        )
-        min_light_ratio = float(
-            getattr(config, "EQUIPMENT_REGION_MIN_LIGHT_RATIO", 0.003)
-        )
-        min_dark_ratio = float(
-            getattr(config, "EQUIPMENT_REGION_MIN_DARK_RATIO", 0.15)
-        )
+        min_std = float(getattr(config, "EQUIPMENT_REGION_MIN_GRAY_STD", 12.0))
+        min_contrast = float(getattr(config, "EQUIPMENT_REGION_MIN_CONTRAST", 35.0))
+        min_light_ratio = float(getattr(config, "EQUIPMENT_REGION_MIN_LIGHT_RATIO", 0.003))
+        min_dark_ratio = float(getattr(config, "EQUIPMENT_REGION_MIN_DARK_RATIO", 0.15))
 
-        if (
-                gray_std < min_std
-                and contrast < min_contrast
-                and light_ratio < min_light_ratio
-        ):
+        if gray_std < min_std and contrast < min_contrast and light_ratio < min_light_ratio:
             return False
 
-        return (
-                light_ratio >= min_light_ratio
-                and dark_ratio >= min_dark_ratio
-                and contrast >= min_contrast
-        )
+        return (light_ratio >= min_light_ratio and dark_ratio >= min_dark_ratio and contrast >= min_contrast)
 
     def _ocr_equipment_text(
             self,
@@ -229,12 +196,10 @@ class GameDataCollector:
         except Exception:
             return None
 
-        # 如果区域是纯黑背景（没装备），直接返回 None
         if not self._is_equipment_region_visible(region):
             return None
 
         try:
-            # 放大、灰度、增强对比度、锐化，提升 OCR 准确率
             enlarged = cv2.resize(region, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
             gray = cv2.cvtColor(enlarged, cv2.COLOR_BGR2GRAY) if len(enlarged.shape) == 3 else enlarged
             gray = cv2.normalize(gray, None, 0, 255, cv2.NORM_MINMAX)
@@ -249,13 +214,8 @@ class GameDataCollector:
         if not text:
             return None
 
-        # 清理多余换行和空格
         text = re.sub(r"[\r\n\t]+", " ", text)
         text = re.sub(r"\s+", " ", text).strip()
-
-        # 测试模式直接输出 OCR 原文结果
-        if self._is_test_mode():
-            log.info(f"[测试模式] {equipment_type} OCR 原文提取: '{text}'")
 
         return text
 
@@ -269,16 +229,12 @@ class GameDataCollector:
             region = self._crop(screenshot, config.JOINING_MAP_NAME_REGION)
             raw_text = self._ocr.recognize(region)
             raw_text = str(raw_text or "").strip()
-
-            if self._is_test_mode() and raw_text:
-                log.info(f"[测试模式] 地图名称 OCR 原文提取: '{raw_text}'")
-
         except Exception as error:
             log.exception("地图名称 OCR 失败：%s", error)
             return None
 
         if not raw_text:
-            log.warning("地图名称 OCR 结果为空")
+            log.warning("[详情] 地图名称 OCR 结果为空")
             return None
 
         map_text = self._clean_loading_map_text(raw_text)
@@ -287,13 +243,14 @@ class GameDataCollector:
 
         map_name_en = get_map_name_en(map_text)
         if map_name_en is None:
-            log.warning("无法匹配地图名称：OCR 原文=%r，清洗后=%r", raw_text, map_text)
+            log.warning("[详情] 无法匹配地图名称：OCR 原文=%r，清洗后=%r", raw_text, map_text)
             return None
 
         self.current_map_name_en = map_name_en
         self.current_map_name_cn = get_map_name_cn(map_name_en)
 
-        log.info("地图识别成功：英文名=%s，中文名=%s", self.current_map_name_en, self.current_map_name_cn or "未知")
+        log.info(
+            f"[详情] 地图识别成功: 英文名='{self.current_map_name_en}', 中文名='{self.current_map_name_cn}' (OCR原文: '{raw_text}')")
         return self.current_map_name_en
 
     def collect_map_name_cn(self, screenshot: np.ndarray) -> str | None:
@@ -379,8 +336,11 @@ class GameDataCollector:
 
         if result_str.isdigit():
             kills = int(result_str)
-            return 0 if kills > 199 else kills
+            final_kills = 0 if kills > 199 else kills
+            log.info(f"[详情] 击杀数识别: 原始拼凑='{result_str}', 最终输出={final_kills} (激活槽位: {active_slots})")
+            return final_kills
 
+        log.info(f"[详情] 击杀数识别: 未获取到有效数字 (激活槽位: {active_slots})")
         return None
 
     def collect_player_deaths(self, screenshot: np.ndarray) -> int | None:
@@ -399,9 +359,7 @@ class GameDataCollector:
                 slot_img = self._crop(screenshot, box)
                 slot_img_scaled = cv2.resize(slot_img, None, fx=4, fy=4, interpolation=cv2.INTER_CUBIC)
 
-                # --- 优化：抗亮色背景，提取纯白色(数字)特征 ---
                 hsv = cv2.cvtColor(slot_img_scaled, cv2.COLOR_BGR2HSV)
-                # 设定阈值抓取白色：低饱和度、高亮度
                 mask_white = cv2.inRange(hsv, np.array([0, 0, 180]), np.array([180, 50, 255]))
 
                 kernel = np.ones((2, 2), np.uint8)
@@ -410,25 +368,23 @@ class GameDataCollector:
                 white_pixels = cv2.countNonZero(mask_white)
                 slot_data.append({'img': mask_white, 'count': white_pixels})
 
-                # 阈值调低至 25，照顾数字 1 等极细像素
                 if white_pixels > 25:
                     active_slots.append(i)
             except Exception:
                 slot_data.append(None)
 
-        # --- 优化：修正左对齐判定，防 18 被识别成 8 ---
-        # 如果死亡数识别到了第2位，但漏了第1位，强行把它加进待识别列表
+        forced_align = False
         if active_slots and max(active_slots) > 0:
             for j in range(max(active_slots)):
                 if j not in active_slots:
                     active_slots.append(j)
+                    forced_align = True
             active_slots.sort()
 
         result_str = ""
         for i in active_slots:
             candidates = list("0123456789")
 
-            # 如果是被强行补上的第1位(或者是3位数的第一位)，它极大概率是 1
             if i == 0 and len(active_slots) > 1 and slot_data[i] is not None and slot_data[i]['count'] <= 25:
                 candidates = ['1']
             elif len(active_slots) == 3 and i == 0:
@@ -441,28 +397,44 @@ class GameDataCollector:
             if best_match:
                 result_str += best_match
             elif i == 0 and len(active_slots) > 1:
-                # 左对齐最终兜底：即便模板没匹配上，依然因为左对齐原则给它填个 1
                 result_str += '1'
 
         if result_str.isdigit():
-            return int(result_str)
+            deaths = int(result_str)
+            log.info(
+                f"[详情] 死亡数识别: 原始拼凑='{result_str}', 最终输出={deaths} (激活槽位: {active_slots}, 是否触发左对齐强制修补: {forced_align})")
+            return deaths
+
+        log.info(f"[详情] 死亡数识别: 未获取到有效数字 (激活槽位: {active_slots})")
         return None
 
     def collect_primary_weapon(self, screenshot: np.ndarray) -> str | None:
         raw_text = self._ocr_equipment_text(screenshot, getattr(config, "PRIMARY_WEAPON", None), "主武器")
-        return weapon_data.match_primary_weapon(raw_text)
+        matched = weapon_data.match_primary_weapon(raw_text)
+        if raw_text or matched:
+            log.info(f"[详情] 主武器识别: OCR原文='{raw_text}' -> 匹配结果='{matched}'")
+        return matched
 
     def collect_secondary_weapon(self, screenshot: np.ndarray) -> str | None:
         raw_text = self._ocr_equipment_text(screenshot, getattr(config, "SECONDARY_WEAPON", None), "副武器")
-        return weapon_data.match_secondary_weapon(raw_text)
+        matched = weapon_data.match_secondary_weapon(raw_text)
+        if raw_text or matched:
+            log.info(f"[详情] 副武器识别: OCR原文='{raw_text}' -> 匹配结果='{matched}'")
+        return matched
 
     def collect_gadget_1(self, screenshot: np.ndarray) -> str | None:
         raw_text = self._ocr_equipment_text(screenshot, getattr(config, "EQUIPMENT_ONE", None), "配备 1")
-        return weapon_data.match_gadget(raw_text)
+        matched = weapon_data.match_gadget(raw_text)
+        if raw_text or matched:
+            log.info(f"[详情] 配备1识别: OCR原文='{raw_text}' -> 匹配结果='{matched}'")
+        return matched
 
     def collect_gadget_2(self, screenshot: np.ndarray) -> str | None:
         raw_text = self._ocr_equipment_text(screenshot, getattr(config, "EQUIPMENT_TWO", None), "配备 2")
-        return weapon_data.match_gadget(raw_text)
+        matched = weapon_data.match_gadget(raw_text)
+        if raw_text or matched:
+            log.info(f"[详情] 配备2识别: OCR原文='{raw_text}' -> 匹配结果='{matched}'")
+        return matched
 
     def _collect_equipment_ocr_values(self, screenshot: np.ndarray) -> dict[str, str | None]:
         return {
@@ -525,6 +497,11 @@ class GameDataCollector:
                     max_val = val
                     best_match = class_name
 
+            if best_match:
+                log.info(f"[详情] 兵种识别成功: '{best_match}' (匹配度: {max_val:.3f})")
+            else:
+                log.info(f"[详情] 兵种识别失败: 未匹配到已知兵种模板 (最高匹配度: {max_val:.3f})")
+
             return best_match
         except Exception as e:
             log.warning(f"获取兵种失败: {e}")
@@ -544,10 +521,7 @@ class GameDataCollector:
         ocr_player_name = ""
         ocr_clan_tag = ""
 
-        # ========================================================
         # 内部辅助函数
-        # ========================================================
-
         @staticmethod
         def clean_clan_text(text: str) -> str:
             text = str(text or "").strip()
@@ -589,9 +563,7 @@ class GameDataCollector:
 
             return "", clean_player_name(text)
 
-        # ========================================================
-        # 第一步：优先对整个玩家名称区域进行 OCR
-        # ========================================================
+        # 第一步：整块OCR
         try:
             crop_name_area = self._crop(screenshot, box)
             gray = cv2.cvtColor(crop_name_area, cv2.COLOR_BGR2GRAY)
@@ -600,13 +572,12 @@ class GameDataCollector:
 
             if raw_full_text:
                 ocr_clan_tag, ocr_player_name = parse_full_text(raw_full_text)
-                log.info("玩家名称区域整块 OCR：原文=%r，战队=%r，玩家ID=%r", raw_full_text, ocr_clan_tag, ocr_player_name)
+                log.info(
+                    f"[详情] 玩家名称整块OCR: 原文='{raw_full_text}', 初步解析战队='{ocr_clan_tag}', ID='{ocr_player_name}'")
         except Exception as error:
             log.warning("玩家名称区域整块 OCR 失败：%s", error)
 
-        # ========================================================
-        # 第二步：使用左右方括号模板进行分区 OCR
-        # ========================================================
+        # 第二步：分区OCR (如果整块失败)
         if not ocr_player_name:
             try:
                 crop_name_area = self._crop(screenshot, box)
@@ -616,9 +587,9 @@ class GameDataCollector:
                 left_bracket = self.bracket_templates.get("left")
                 right_bracket = self.bracket_templates.get("right")
 
-                left_x = None
+                left_x = None;
                 left_width = 0
-                right_x = None
+                right_x = None;
                 right_width = 0
 
                 if left_bracket is not None:
@@ -628,7 +599,6 @@ class GameDataCollector:
                         if left_score >= 0.75:
                             left_x = int(left_location[0])
                             left_width = int(left_bracket.shape[1])
-                            log.debug("检测到左方括号：x=%s，score=%.3f", left_x, left_score)
 
                 if left_x is not None and right_bracket is not None:
                     search_start = left_x + left_width + 1
@@ -641,7 +611,6 @@ class GameDataCollector:
                         if right_score >= 0.70:
                             right_x = search_start + int(right_location[0])
                             right_width = int(right_bracket.shape[1])
-                            log.debug("检测到右方括号：x=%s，score=%.3f", right_x, right_score)
 
                 if left_x is not None and right_x is not None and right_x > left_x:
                     clan_start = left_x + left_width
@@ -657,8 +626,8 @@ class GameDataCollector:
 
                         ocr_clan_tag = clean_clan_text(raw_clan)
                         ocr_player_name = clean_player_name(raw_player)
-                        log.info("括号分区 OCR：战队原文=%r，战队=%r，ID原文=%r，ID=%r", raw_clan, ocr_clan_tag, raw_player,
-                                 ocr_player_name)
+                        log.info(
+                            f"[详情] 括号分区OCR: 战队原文='{raw_clan}'->'{ocr_clan_tag}', ID原文='{raw_player}'->'{ocr_player_name}'")
 
                 elif left_x is not None:
                     fallback_start = left_x
@@ -669,19 +638,17 @@ class GameDataCollector:
 
                     if fallback_clan: ocr_clan_tag = fallback_clan
                     if fallback_player: ocr_player_name = fallback_player
-                    log.info("单括号兜底 OCR：原文=%r，战队=%r，ID=%r", fallback_text, ocr_clan_tag, ocr_player_name)
+                    log.info(
+                        f"[详情] 单括号兜底OCR: 原文='{fallback_text}', 战队='{ocr_clan_tag}', ID='{ocr_player_name}'")
 
             except Exception as error:
                 log.warning("使用括号模板分区识别玩家 ID 失败：%s", error)
 
-        # ========================================================
-        # 第三步：最终清洗
-        # ========================================================
         ocr_clan_tag = clean_clan_text(ocr_clan_tag)
         ocr_player_name = clean_player_name(ocr_player_name)
 
         if not ocr_player_name:
-            log.warning("玩家 ID 识别失败：战队=%r，玩家ID为空", ocr_clan_tag)
+            log.warning("[详情] 玩家 ID 识别最终失败")
             return None
 
         if self._is_test_mode():
@@ -689,11 +656,9 @@ class GameDataCollector:
                 "ocr_raw_name": ocr_player_name, "ocr_raw_clan": ocr_clan_tag,
                 "match_status": "测试模式跳过API", "status_code": 3, "api_is_ok": False, "last_update_time": 0,
             }
+            log.info(f"[详情] 最终识别玩家ID: {f'[{ocr_clan_tag}] ' if ocr_clan_tag else ''}{ocr_player_name}")
             return f"[{ocr_clan_tag}] {ocr_player_name}" if ocr_clan_tag else ocr_player_name
 
-        # ========================================================
-        # 第五步：正常模式进行 API 玩家池匹配
-        # ========================================================
         self._update_player_pool_if_needed()
         match_info = self._get_matched_player_name(ocr_player_name)
 
@@ -718,10 +683,14 @@ class GameDataCollector:
                 api_payload.update(api_player_dict)
                 self._current_matched_api_data = api_payload
 
-                return f"[{final_clan}] {final_name}" if final_clan else final_name
+                final_output = f"[{final_clan}] {final_name}" if final_clan else final_name
+                log.info(f"[详情] 最终识别玩家ID (经API修正): {final_output}")
+                return final_output
 
         self._current_matched_api_data = api_payload
-        return f"[{ocr_clan_tag}] {ocr_player_name}" if ocr_clan_tag else ocr_player_name
+        final_output = f"[{ocr_clan_tag}] {ocr_player_name}" if ocr_clan_tag else ocr_player_name
+        log.info(f"[详情] 最终识别玩家ID (OCR直出): {final_output}")
+        return final_output
 
     def collect_player_team(self, screenshot: np.ndarray) -> str | None:
         if not self._validate_screenshot(screenshot):
@@ -731,16 +700,19 @@ class GameDataCollector:
         if not coord:
             return None
 
+        team = "UNKNOWN"
         try:
             x, y = coord
             b, g, r = screenshot[y, x]
             if b > 150 and b > r + 20:
-                return "TEAM1"
+                team = "TEAM1"
             elif r > 150 and r > b + 20:
-                return "TEAM2"
+                team = "TEAM2"
         except Exception:
             pass
-        return "UNKNOWN"
+
+        log.info(f"[详情] 阵营识别: {team}")
+        return team
 
     def collect_active_objective(self, screenshot: np.ndarray) -> str | None:
         if not self._validate_screenshot(screenshot):
@@ -748,7 +720,9 @@ class GameDataCollector:
         if self._objective_recognizer is None:
             return None
         try:
-            return self._objective_recognizer.detect(screenshot) or None
+            objective = self._objective_recognizer.detect(screenshot) or None
+            log.info(f"[详情] 所在点位识别: {objective if objective else '未在占点区'}")
+            return objective
         except Exception as error:
             log.exception("当前据点识别失败：%s", error)
             return None
@@ -765,6 +739,9 @@ class GameDataCollector:
 
         score1 = self._parse_score_digits(screenshot, team1_boxes)
         score2 = self._parse_score_digits(screenshot, team2_boxes)
+
+        if score1 is not None or score2 is not None:
+            log.info(f"[详情] 比分识别: TEAM1(左)={score1}, TEAM2(右)={score2}")
 
         return score1, score2
 
@@ -846,6 +823,7 @@ class GameDataCollector:
             blue_count = count_matches(binary, blue_template)
             red_count = count_matches(binary, red_template)
 
+            log.info(f"[详情] 占领旗帜统计: 蓝方(己方)={blue_count}面, 红方(敌方)={red_count}面")
             return blue_count, red_count
 
         except Exception as e:
