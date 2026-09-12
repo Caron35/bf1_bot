@@ -15,10 +15,6 @@ from models import (
 
 log = logging.getLogger("违规检测")
 
-# ==========================================
-# 装备/载具名称中文化映射字典
-# 用于生成简短、精准的中文违规原因，完美对接 QQ 机器人的 AUTO_KICK_KEYWORDS
-# ==========================================
 ITEM_TRANSLATIONS = {
     "Heavy Strategic Bomber": "重轰",
     "Heavy Demolition Bomber": "重轰",
@@ -36,22 +32,15 @@ class ViolationDetector:
         self._collector = collector
         self._condition_started_at: dict[str, float] = {}
 
-        # UI快照缓存
         self.last_player: PlayerSnapshot | None = None
         self.last_server: ServerSnapshot | None = None
 
-        # 内部缓存：保留英文地图名供底层判定逻辑使用
         self._current_en_map: str | None = None
-
-        # 服务器状态检测节流阀（10秒一次）
         self._last_server_check_time = 0.0
-
-        # 比分缓存机制 (降低 OCR 资源消耗)
         self._cached_team_scores: tuple[int, int] | None = None
         self._last_team_scores_time = 0.0
 
     def detect(self, screenshot: Any) -> list[ViolationCandidate]:
-        """统一的检测入口：根据配置模式决定使用测试模式还是极速短路模式"""
         total_start = time.time()
         log.info("========== 🔍 开始执行违规检测 ==========")
 
@@ -60,25 +49,18 @@ class ViolationDetector:
             log.warning("传入的截图为空，跳过检测")
             return candidates
 
-        # 初始化本次的空快照，后续流程中按需填入，供 UI 更新使用
         self.last_player = PlayerSnapshot(
-            kills=None,
-            deaths=None,
-            active_objective=None,
-            weapon=None,
-            vehicle=None,
+            kills=None, deaths=None, active_objective=None, weapon=None, vehicle=None,
         )
 
         self.last_player.full_screenshot = screenshot.copy()
 
-        # 分离英文与中文地图名
         en_map = self._collector.get_current_map_name_en()
         cn_map = self._collector.get_current_map_name_cn() or en_map
 
         self._current_en_map = en_map
         self.last_server = ServerSnapshot(map_name=cn_map)
 
-        # 测试模式判断
         is_test_mode = False
         if hasattr(config, "RunMode"):
             is_test_mode = getattr(config, "RUN_MODE", None) in (config.RunMode.SINGLE_IMAGE, config.RunMode.FOLDER)
@@ -86,17 +68,12 @@ class ViolationDetector:
         if is_test_mode:
             candidates = self._detect_test_mode(screenshot)
             total_elapsed = (time.time() - total_start) * 1000
-            log.info(
-                f"========== 🏁 测试模式检测结束 | 发现 {len(candidates)} 项违规 | 总耗时: {total_elapsed:.2f} ms ==========")
+            log.info(f"========== 🏁 测试模式检测结束 | 发现 {len(candidates)} 项违规 | 总耗时: {total_elapsed:.2f} ms ==========")
             return candidates
 
-        # ==========================================
-        # 生产模式：带短路机制的玩家违规检测
-        # ==========================================
         player_candidates = self._detect_player_flow(screenshot)
 
         if player_candidates:
-            # 1. 采集玩家 ID
             id_start = time.time()
             player_id = self._safe_collect("collect_player_id", screenshot)
             id_elapsed = (time.time() - id_start) * 1000
@@ -110,8 +87,7 @@ class ViolationDetector:
             for candidate in player_candidates:
                 candidate.player_id = player_id
 
-                if not player_id and candidate.rule_code not in ["map_imbalance", "all_objectives", "point_imbalance",
-                                                                 "home_objective_violation"]:
+                if not player_id and candidate.rule_code not in ["map_imbalance", "all_objectives", "point_imbalance", "home_objective_violation"]:
                     log.warning(f"🛡️ 识别到个人违规 [{candidate.rule_code}]，但未能提取玩家ID，放弃本次判定。")
                     continue
 
@@ -119,15 +95,11 @@ class ViolationDetector:
 
             player_candidates = verified_candidates
 
-        # 3. 挂载数据生成快照
         if player_candidates:
             api_data = self._collector.get_last_matched_api_data()
             self.last_player.api_data = api_data
             candidates.extend(player_candidates)
 
-        # ==========================================
-        # 生产模式：服务器不平衡检测 (10秒执行一次)
-        # ==========================================
         now = time.monotonic()
         if now - self._last_server_check_time >= 10.0:
             server_candidates = self._detect_server_flow(screenshot)
@@ -138,8 +110,7 @@ class ViolationDetector:
 
         total_elapsed = (time.time() - total_start) * 1000
         if candidates:
-            log.warning(
-                f"========== 🏁 违规检测结束 | 共计发现 {len(candidates)} 项违规 | 总耗时: {total_elapsed:.2f} ms ==========")
+            log.warning(f"========== 🏁 违规检测结束 | 共计发现 {len(candidates)} 项违规 | 总耗时: {total_elapsed:.2f} ms ==========")
         else:
             log.info(f"========== 🏁 违规检测结束 | 未发现任何违规 | 总耗时: {total_elapsed:.2f} ms ==========")
 
@@ -177,13 +148,11 @@ class ViolationDetector:
 
         elapsed = (time.time() - start_ts) * 1000
 
-        # 【击杀限制】
         max_kills_limit = getattr(config, "MAX_KILLS", 0)
         if kills is not None and max_kills_limit > 0 and kills > max_kills_limit:
             reason = f"击杀超标 (击杀{kills}人, 超过{max_kills_limit}杀上限)"
             results.append(self._create_candidate("max_kill", reason))
 
-        # 【KD限制】
         kd_limit = getattr(config, "KD_LIMIT", 0.0)
         kd_min_kills = getattr(config, "KD_MIN_KILLS", 20)
         if kills is not None and deaths is not None and kd_limit > 0.0:
@@ -193,7 +162,6 @@ class ViolationDetector:
                     reason = f"KD超标 (击杀{kills}人,死亡{deaths}次,kd为{kd:.1f},超过{kd_min_kills}杀起算{kd_limit}kd标准)"
                     results.append(self._create_candidate("kd_limit", reason))
 
-        # 【违规装备与载具】
         if not loadout.get("skip_check") and getattr(config, "WEAPON_VIOLATION_RULES", None):
             for rule in config.WEAPON_VIOLATION_RULES:
                 is_violation, detail = self._check_weapon_rule(rule, loadout)
@@ -226,21 +194,18 @@ class ViolationDetector:
             "loadout": {}, "player_team": None, "active_obj": None, "team_scores": None
         }
 
-        # --- 步骤 1：短路检测 - 击杀与 KD ---
         cache["kills"] = self._safe_collect("collect_player_kills", screenshot)
         cache["deaths"] = self._safe_collect("collect_player_deaths", screenshot)
 
         kills = cache["kills"]
         deaths = cache["deaths"]
 
-        # 【击杀限制】
         max_kills_limit = getattr(config, "MAX_KILLS", 0)
         if kills is not None and max_kills_limit > 0 and kills > max_kills_limit:
             reason = f"击杀超标 (击杀{kills}人, 超过{max_kills_limit}杀上限)"
             candidates.append(self._create_candidate("max_kill", reason))
             violation_found = True
 
-        # 【KD限制】
         kd_limit = getattr(config, "KD_LIMIT", 0.0)
         kd_min_kills = getattr(config, "KD_MIN_KILLS", 20)
 
@@ -252,7 +217,6 @@ class ViolationDetector:
                     candidates.append(self._create_candidate("kd_limit", reason))
                     violation_found = True
 
-        # --- 步骤 2：短路检测 - 武器与载具 ---
         if not violation_found and getattr(config, "WEAPON_VIOLATION_RULES", None):
             class_name = self._safe_collect("collect_player_class", screenshot)
             cache["class_name"] = class_name
@@ -281,24 +245,17 @@ class ViolationDetector:
                             violation_found = True
                             break
 
-        # --- 步骤 3：短路检测 - 偷家 ---
         map_name_en = self._current_en_map
-        if not violation_found and getattr(config, "ENABLE_HOME_OBJECTIVE_VIOLATION",
-                                           False) and map_name_en and not is_rule_disabled(map_name_en,
-                                                                                           "home_objective_violation"):
+        if not violation_found and getattr(config, "ENABLE_HOME_OBJECTIVE_VIOLATION", False) and map_name_en and not is_rule_disabled(map_name_en, "home_objective_violation"):
             cache["team_scores"] = self._get_cached_team_scores(screenshot)
             cache["player_team"] = self._safe_collect("collect_player_team", screenshot)
             cache["active_obj"] = self._safe_collect("collect_active_objective", screenshot)
 
-            steal_res = self._check_home_steal(map_name_en, cache["team_scores"], cache["player_team"],
-                                               cache["active_obj"])
+            steal_res = self._check_home_steal(map_name_en, cache["team_scores"], cache["player_team"], cache["active_obj"])
             if steal_res:
                 candidates.extend(steal_res)
                 violation_found = True
 
-        # ==========================================
-        # 步骤 4：违规确认后的数据“终极补全”阶段
-        # ==========================================
         if violation_found:
             if not cache["loadout"]:
                 cache["loadout"] = self._safe_collect("collect_current_player_loadout", screenshot) or {}
@@ -333,8 +290,7 @@ class ViolationDetector:
 
         leading_team = "TEAM1" if left_score > right_score else "TEAM2"
 
-        if score_gap >= getattr(config, "SCORE_GAP_THRESHOLD", 300) and not is_rule_disabled(map_name_en,
-                                                                                             "map_imbalance"):
+        if score_gap >= getattr(config, "SCORE_GAP_THRESHOLD", 300) and not is_rule_disabled(map_name_en, "map_imbalance"):
             results.append(self._create_candidate("map_imbalance", f"比分不平衡 (分差 {score_gap})"))
 
         map_info = get_map_info(map_name_en)
@@ -366,8 +322,7 @@ class ViolationDetector:
             else:
                 elapsed = time.monotonic() - self._condition_started_at["point_imbalance"]
                 if elapsed >= getattr(config, "SUSTAINED_IMBALANCE_SECONDS", 90):
-                    results.append(self._create_candidate("point_imbalance",
-                                                          f"压家: 优势方占据 {leading_obj_count}/{total_objs} 点持续 {elapsed:.0f}秒"))
+                    results.append(self._create_candidate("point_imbalance", f"压家: 优势方占据 {leading_obj_count}/{total_objs} 点持续 {elapsed:.0f}秒"))
         else:
             self._reset_timer("point_imbalance")
 
@@ -376,12 +331,7 @@ class ViolationDetector:
 
         return results
 
-    # ========================================================
-    # 核心辅助判断逻辑
-    # ========================================================
-
-    def _check_server_imbalance_test_mode(self, map_name_en: str | None, team_scores: tuple[int, int] | None,
-                                          obj_counts: tuple[int, int] | None) -> list[ViolationCandidate]:
+    def _check_server_imbalance_test_mode(self, map_name_en: str | None, team_scores: tuple[int, int] | None, obj_counts: tuple[int, int] | None) -> list[ViolationCandidate]:
         results = []
         if not map_name_en or not team_scores or not obj_counts:
             return results
@@ -405,8 +355,7 @@ class ViolationDetector:
         pressure_limit = map_info.get("pressure_limit", 1)
         required_leading_objs = max(0, total_objs - pressure_limit)
 
-        if score_gap >= getattr(config, "SCORE_GAP_THRESHOLD", 300) and not is_rule_disabled(map_name_en,
-                                                                                             "map_imbalance"):
+        if score_gap >= getattr(config, "SCORE_GAP_THRESHOLD", 300) and not is_rule_disabled(map_name_en, "map_imbalance"):
             results.append(self._create_candidate("map_imbalance", f"比分不平衡 (分差 {score_gap})"))
 
         point_imbalance_condition = (
@@ -415,8 +364,7 @@ class ViolationDetector:
                 and total_objs > 0
         )
         if point_imbalance_condition and not is_rule_disabled(map_name_en, "point_imbalance"):
-            results.append(self._create_candidate("point_imbalance",
-                                                  f"测试模式压家触发: 优势方占据 {leading_obj_count}/{total_objs} 点"))
+            results.append(self._create_candidate("point_imbalance", f"测试模式压家触发: 优势方占据 {leading_obj_count}/{total_objs} 点"))
 
         if total_objs > 0 and leading_obj_count == total_objs and not is_rule_disabled(map_name_en, "all_objectives"):
             results.append(self._create_candidate("all_objectives", f"压家: 优势方占领了全部 {total_objs} 个据点"))
@@ -443,7 +391,7 @@ class ViolationDetector:
         try:
             res = method(screenshot)
             return res
-        except Exception as e:
+        except Exception:
             return None
 
     def _check_weapon_rule(self, rule: dict, loadout: dict) -> tuple[bool, str]:
