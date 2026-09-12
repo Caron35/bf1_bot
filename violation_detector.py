@@ -61,8 +61,22 @@ class ViolationDetector:
             return candidates
 
         # 初始化本次的空快照，后续流程中按需填入，供 UI 更新使用
-        self.last_player = PlayerSnapshot(kills=None, deaths=None, active_objective=None, weapon=None, vehicle=None)
+        # 初始化本次检测的玩家快照
+        self.last_player = PlayerSnapshot(
+            kills=None,
+            deaths=None,
+            active_objective=None,
+            weapon=None,
+            vehicle=None,
+        )
 
+        # 无论本次是玩家违规还是服务器违规，
+        # 都要保存完整截图，供 EvidenceService 生成 full.jpg 和 crop.jpg。
+        #
+        # 之前这里没有保存截图，导致服务器不平衡违规时：
+        # player.full_screenshot == None
+        # 最终只能生成 data.json，无法生成图片。
+        self.last_player.full_screenshot = screenshot.copy()
         # ==========================================
         # 【修改点】分离英文与中文地图名
         # 英文名留给内部规则字典查找，中文名打包进快照供前端输出
@@ -119,7 +133,6 @@ class ViolationDetector:
         if player_candidates:
             api_data = self._collector.get_last_matched_api_data()
             self.last_player.api_data = api_data
-            self.last_player.full_screenshot = screenshot.copy()
             candidates.extend(player_candidates)
 
         # ==========================================
