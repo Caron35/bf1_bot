@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+logs/*.log
+debug_output/*.png
+output/*
+!output/.gitkeep
+runtime/*.enabled
