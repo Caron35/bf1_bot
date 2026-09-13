@@ -52,11 +52,24 @@ class ViolationDetector:
         self.last_player = PlayerSnapshot(
             kills=None, deaths=None, active_objective=None, weapon=None, vehicle=None,
         )
-
         self.last_player.full_screenshot = screenshot.copy()
 
+        # 获取地图名称
         en_map = self._collector.get_current_map_name_en()
         cn_map = self._collector.get_current_map_name_cn() or en_map
+
+        # =========================================================
+        # 核心保护逻辑：如果当前存在地图且优势方达到 900 分，直接清除地图名
+        # 从而使得后续需要根据地图名判断的规则（偷家/压家）全部跳过失效。
+        # =========================================================
+        if en_map:
+            scores = self._get_cached_team_scores(screenshot)
+            if scores and max(scores[0], scores[1]) >= 900:
+                log.info("[地图保护] 优势方比分达到 900 以上，清除地图缓存，停止地图相关的所有检测。")
+                self._collector.current_map_name_en = None
+                self._collector.current_map_name_cn = None
+                en_map = None
+                cn_map = None
 
         self._current_en_map = en_map
         self.last_server = ServerSnapshot(map_name=cn_map)
@@ -87,6 +100,7 @@ class ViolationDetector:
             for candidate in player_candidates:
                 candidate.player_id = player_id
 
+                # 若是玩家自身违规且无法识别ID，则丢弃
                 if not player_id and candidate.rule_code not in ["map_imbalance", "all_objectives", "point_imbalance", "home_objective_violation"]:
                     log.warning(f"🛡️ 识别到个人违规 [{candidate.rule_code}]，但未能提取玩家ID，放弃本次判定。")
                     continue
@@ -156,7 +170,7 @@ class ViolationDetector:
         kd_limit = getattr(config, "KD_LIMIT", 0.0)
         kd_min_kills = getattr(config, "KD_MIN_KILLS", 20)
         if kills is not None and deaths is not None and kd_limit > 0.0:
-            if kills > kd_min_kills:
+            if kills >= kd_min_kills:
                 kd = kills / deaths if deaths > 0 else float(kills)
                 if kd > kd_limit:
                     reason = f"KD超标 (击杀{kills}人,死亡{deaths}次,kd为{kd:.1f},超过{kd_min_kills}杀起算{kd_limit}kd标准)"

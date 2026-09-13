@@ -147,7 +147,8 @@ SCREEN_REGIONS: dict[
     "CONNECTING": (829, 533, 1086, 572),
 
     # 服务器详情页面。
-    "SERVER_DETAIL": (491, 729, 696, 749),
+    # "SERVER_DETAIL": (491, 729, 696, 749),
+    "SERVER_DETAIL": (127, 70, 407, 116),
 
     # 收藏服务器列表中的 Noobonly。
     "FAVORITE_SERVER": (396, 238, 501, 259),
@@ -214,6 +215,7 @@ STATE_KEYWORDS: dict[
 
     "SERVER_DETAIL": (
         "STANDARD ISSUE RIFLES",
+        'SERVER INFO'
     ),
 
     "FAVORITE_SERVER": (
