@@ -20,7 +20,6 @@ from image_utils import write_image
 from models import GameState
 from screen import ScreenCapture
 
-
 log = logging.getLogger("状态机")
 
 
@@ -113,7 +112,6 @@ SCREEN_POINTS: dict[str, tuple[int, int]] = {
     "CHANGE_SPECTATOR_VIEW": (1124, 1000),
 }
 
-
 # ------------------------------------------------------------
 # 2. OCR 检测区域
 # ------------------------------------------------------------
@@ -174,7 +172,6 @@ SCREEN_REGIONS: dict[
     # 主菜单。
     "MAIN_MENU": (520, 620, 674, 643),
 }
-
 
 # ------------------------------------------------------------
 # 3. OCR 关键词
@@ -251,7 +248,6 @@ STATE_KEYWORDS: dict[
     ),
 }
 
-
 # ------------------------------------------------------------
 # 4. 黑屏检测配置
 # ------------------------------------------------------------
@@ -267,7 +263,6 @@ STATE_KEYWORDS: dict[
 BLACK_SCREEN_CONFIG: dict[str, float] = {
     "min_black_ratio": 0.80,
 }
-
 
 # ------------------------------------------------------------
 # 5. 所有状态规则
@@ -539,9 +534,9 @@ class GameStateRecognizer:
     """
 
     def __init__(
-        self,
-        ocr_engine: Any,
-        capture: ScreenCapture | None = None,
+            self,
+            ocr_engine: Any,
+            capture: ScreenCapture | None = None,
 
     ) -> None:
         self._capture = capture or ScreenCapture()
@@ -554,8 +549,6 @@ class GameStateRecognizer:
 
         self.last_screenshot: np.ndarray | None = None
         self.last_state = GameState.UNKNOWN
-
-
 
     def recognize(self) -> GameState:
         """正常运行模式识别。
@@ -592,7 +585,6 @@ class GameStateRecognizer:
             self.last_state = GameState.FOCUS_LOST
             return self.last_state
 
-
         try:
             screenshot = self._capture.capture()
             self.last_screenshot = screenshot
@@ -613,8 +605,8 @@ class GameStateRecognizer:
         )
 
     def recognize_image(
-        self,
-        image: np.ndarray,
+            self,
+            image: np.ndarray,
     ) -> str:
         """对指定图片执行 OCR。"""
 
@@ -684,7 +676,7 @@ class GameStateRecognizer:
         return state
 
     def capture_image(
-        self,
+            self,
     ) -> np.ndarray | None:
         """直接截取当前屏幕画面。
 
@@ -708,7 +700,7 @@ class GameStateRecognizer:
 
     @staticmethod
     def crop_joining_center_region(
-        image: np.ndarray,
+            image: np.ndarray,
     ) -> np.ndarray:
         """截取画面九宫格正中间的区域。"""
 
@@ -752,8 +744,8 @@ class GameStateRecognizer:
 
     @staticmethod
     def calculate_image_similarity(
-        previous_image: np.ndarray,
-        current_image: np.ndarray,
+            previous_image: np.ndarray,
+            current_image: np.ndarray,
     ) -> float:
         """计算两张图片的像素相似度。
 
@@ -776,14 +768,14 @@ class GameStateRecognizer:
             return 0.0
 
         if (
-            not isinstance(previous_image, np.ndarray)
-            or not isinstance(current_image, np.ndarray)
+                not isinstance(previous_image, np.ndarray)
+                or not isinstance(current_image, np.ndarray)
         ):
             return 0.0
 
         if (
-            previous_image.size == 0
-            or current_image.size == 0
+                previous_image.size == 0
+                or current_image.size == 0
         ):
             return 0.0
 
@@ -833,14 +825,13 @@ class GameStateRecognizer:
         )
 
         similarity = 1.0 - (
-            mean_difference / 255.0
+                mean_difference / 255.0
         )
 
         return max(
             0.0,
             min(1.0, similarity),
         )
-
 
     def _recognize_screenshot(
             self,
@@ -905,7 +896,7 @@ class GameStateRecognizer:
                     "当前地图=%s",
                     state.value,
                     rule.description,
-                     "未识别",
+                    "未识别",
                 )
 
                 return state
@@ -916,12 +907,11 @@ class GameStateRecognizer:
 
         return self.last_state
 
-
     def _check_rule(
-        self,
-        state: GameState,
-        rule: StateRule,
-        screenshot: np.ndarray,
+            self,
+            state: GameState,
+            rule: StateRule,
+            screenshot: np.ndarray,
     ) -> bool:
         if rule.check_type == "window_missing":
             return not self._window_exists()
@@ -981,7 +971,7 @@ class GameStateRecognizer:
 
     @staticmethod
     def _normalize_text(
-        text: str,
+            text: str,
     ) -> str:
         return "".join(
             str(text).upper().split()
@@ -989,8 +979,8 @@ class GameStateRecognizer:
 
     @staticmethod
     def _crop(
-        image: np.ndarray,
-        box: tuple[int, int, int, int],
+            image: np.ndarray,
+            box: tuple[int, int, int, int],
     ) -> np.ndarray:
         left, top, right, bottom = box
 
@@ -1018,8 +1008,8 @@ class GameStateRecognizer:
 
     @staticmethod
     def _is_black_screen(
-        image: np.ndarray,
-        min_black_ratio: float = 0.80,
+            image: np.ndarray,
+            min_black_ratio: float = 0.80,
     ) -> bool:
         """判断画面是否为黑屏。
 
@@ -1082,20 +1072,20 @@ class GameStateRecognizer:
         ).lower()
 
         for process in psutil.process_iter(
-            ["name"]
+                ["name"]
         ):
             try:
                 name = process.info.get("name")
 
                 if (
-                    name
-                    and name.lower() == process_name
+                        name
+                        and name.lower() == process_name
                 ):
                     return True
 
             except (
-                psutil.NoSuchProcess,
-                psutil.AccessDenied,
+                    psutil.NoSuchProcess,
+                    psutil.AccessDenied,
             ):
                 continue
 
@@ -1177,24 +1167,24 @@ class GameStateRecognizer:
 
 class SpectatorStateMachine:
     def __init__(
-        self,
-        recognizer: GameStateRecognizer,
-        controller: GameController,
-        stop_event: threading.Event | None = None,
-        max_wait_seconds: float | None = None,
-        poll_seconds: float | None = None,
-        max_recoveries: int | None = None,
-        state_callback: (
-            Callable[[GameState, str], None]
-            | None
-        ) = None,
-        observation_callback: (
-            Callable[
-                [GameState, np.ndarray | None],
-                None,
-            ]
-            | None
-        ) = None,
+            self,
+            recognizer: GameStateRecognizer,
+            controller: GameController,
+            stop_event: threading.Event | None = None,
+            max_wait_seconds: float | None = None,
+            poll_seconds: float | None = None,
+            max_recoveries: int | None = None,
+            state_callback: (
+                    Callable[[GameState, str], None]
+                    | None
+            ) = None,
+            observation_callback: (
+                    Callable[
+                        [GameState, np.ndarray | None],
+                        None,
+                    ]
+                    | None
+            ) = None,
     ) -> None:
         self._recognizer = recognizer
         self._controller = controller
@@ -1234,16 +1224,18 @@ class SpectatorStateMachine:
         )
 
         self._game_launch_cooldown_until = 0.0
+
+        # 冷却控制与持续时间控制
         self._last_unknown_screenshot_at = 0.0
+        self._unknown_state_started_at = 0.0
 
         self.current_state = GameState.UNKNOWN
         self._unknown_screenshot_index = 0
 
-
     def _publish_state(
-        self,
-        state: GameState,
-        message: str,
+            self,
+            state: GameState,
+            message: str,
     ) -> None:
         """将状态机状态同步到悬浮窗。"""
 
@@ -1325,14 +1317,15 @@ class SpectatorStateMachine:
                 state.value,
             )
 
-            # UNKNOWN 冷却只针对连续 UNKNOWN 状态。
-            # 只要识别到其他状态，就重置冷却。
+            # UNKNOWN 冷却和持续时间只针对连续 UNKNOWN 状态。
+            # 只要识别到其他状态，就重置。
             if state != GameState.UNKNOWN:
                 self._last_unknown_screenshot_at = 0.0
+                self._unknown_state_started_at = 0.0
 
                 log.debug(
                     "检测到非 UNKNOWN 状态，"
-                    "已重置 UNKNOWN 截图冷却。"
+                    "已重置 UNKNOWN 截图冷却和等待时间。"
                 )
 
             self._publish_state(
@@ -1368,8 +1361,8 @@ class SpectatorStateMachine:
             if state == GameState.GAME_NOT_RUNNING:
                 if not self._can_start_game():
                     remaining = (
-                        self._game_launch_cooldown_until
-                        - time.monotonic()
+                            self._game_launch_cooldown_until
+                            - time.monotonic()
                     )
 
                     self._publish_state(
@@ -1436,7 +1429,7 @@ class SpectatorStateMachine:
             if state == GameState.UNKNOWN:
                 self._publish_state(
                     state,
-                    "状态未知，正在保存调试截图",
+                    "状态未知，正在判断是否保存截图",
                 )
 
                 self._handle_unknown_state()
@@ -1574,7 +1567,6 @@ class SpectatorStateMachine:
                 self._recognizer.capture_image()
             )
 
-
             if current_full_image is None:
                 log.warning(
                     "JOINING 子状态无法取得新截图，"
@@ -1635,8 +1627,8 @@ class SpectatorStateMachine:
         """判断当前是否允许启动游戏。"""
 
         return (
-            time.monotonic()
-            >= self._game_launch_cooldown_until
+                time.monotonic()
+                >= self._game_launch_cooldown_until
         )
 
     def _start_game_if_allowed(self) -> bool:
@@ -1644,8 +1636,8 @@ class SpectatorStateMachine:
 
         if not self._can_start_game():
             remaining = (
-                self._game_launch_cooldown_until
-                - time.monotonic()
+                    self._game_launch_cooldown_until
+                    - time.monotonic()
             )
 
             log.warning(
@@ -1682,8 +1674,8 @@ class SpectatorStateMachine:
         )
 
         self._game_launch_cooldown_until = (
-            time.monotonic()
-            + cooldown_seconds
+                time.monotonic()
+                + cooldown_seconds
         )
 
         log.warning(
@@ -1694,9 +1686,39 @@ class SpectatorStateMachine:
         return True
 
     def _handle_unknown_state(self) -> None:
-        """处理 UNKNOWN 状态。"""
+        """处理 UNKNOWN 状态。持续 60 秒后才截图。"""
 
         now = time.monotonic()
+
+        # 记录首次进入 UNKNOWN 状态的时间
+        if self._unknown_state_started_at == 0.0:
+            self._unknown_state_started_at = now
+
+        # 定义触发截图的持续等待时间
+        wait_threshold = max(
+            0.0,
+            float(
+                getattr(
+                    config,
+                    "UNKNOWN_SCREENSHOT_WAIT_SECONDS",
+                    60.0,
+                )
+            ),
+        )
+
+        elapsed_since_unknown = now - self._unknown_state_started_at
+
+        # 还没达到 60 秒（或用户配置的时长），不截图，打印日志返回
+        if elapsed_since_unknown < wait_threshold:
+            remaining_wait = wait_threshold - elapsed_since_unknown
+            log.info(
+                "当前状态未知，已持续 %.1f 秒，"
+                "满 %.1f 秒后将保存截图 (剩余 %.1f 秒)。",
+                elapsed_since_unknown,
+                wait_threshold,
+                remaining_wait
+            )
+            return
 
         cooldown_seconds = max(
             0.0,
@@ -1709,26 +1731,27 @@ class SpectatorStateMachine:
             ),
         )
 
+        # 已经满 60 秒，检查是否还在截图冷却期（影响后续的连续截图）
         if (
-            self._last_unknown_screenshot_at > 0
-            and (
+                self._last_unknown_screenshot_at > 0
+                and (
                 now
                 - self._last_unknown_screenshot_at
                 < cooldown_seconds
-            )
+        )
         ):
-            remaining = (
-                cooldown_seconds
-                - (
-                    now
-                    - self._last_unknown_screenshot_at
-                )
+            remaining_cd = (
+                    cooldown_seconds
+                    - (
+                            now
+                            - self._last_unknown_screenshot_at
+                    )
             )
 
             log.warning(
                 "当前状态未知，截图处于冷却期，"
                 "剩余 %.1f 秒；继续正常检测。",
-                remaining,
+                remaining_cd,
             )
 
             return
@@ -1739,8 +1762,8 @@ class SpectatorStateMachine:
             self._last_unknown_screenshot_at = now
 
             log.warning(
-                "UNKNOWN 状态截图已保存。"
-                "截图冷却 %.1f 秒，"
+                "持续 UNKNOWN 状态达到条件，截图已保存。"
+                "下一次截图冷却 %.1f 秒，"
                 "不影响状态检测循环。",
                 cooldown_seconds,
             )
@@ -1865,7 +1888,6 @@ class SpectatorStateMachine:
 
         log.warning("未知动作：%s", action)
 
-
     def _save_unknown_screenshot(self) -> bool:
         """保存 UNKNOWN 状态截图。"""
 
@@ -1935,8 +1957,8 @@ class SpectatorStateMachine:
 
     @staticmethod
     def _crop(
-        image: np.ndarray,
-        box: tuple[int, int, int, int],
+            image: np.ndarray,
+            box: tuple[int, int, int, int],
     ) -> np.ndarray:
         left, top, right, bottom = box
 
@@ -1964,8 +1986,8 @@ class SpectatorStateMachine:
 
     @staticmethod
     def _wait(
-        message: str,
-        seconds: float,
+            message: str,
+            seconds: float,
     ) -> None:
         seconds = max(0.0, seconds)
 
