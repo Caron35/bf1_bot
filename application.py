@@ -40,6 +40,11 @@ from state_machine import (
     SpectatorStateMachine,
 )
 from violation_detector import ViolationDetector
+from ui.status_builder import (
+    apply_collected_data,
+    apply_runtime_context,
+    apply_violation_status,
+)
 
 log = logging.getLogger("主程序")
 
@@ -117,6 +122,7 @@ class Application:
         with self._status_lock:
             for key, value in kwargs.items():
                 setattr(self._status, key, value)
+            self._sync_runtime_context_unsafe()
             self._status.updated_at = datetime.now()
             self._overlay.update(self._status)
 
@@ -186,6 +192,8 @@ class Application:
                         server=self._detector.last_server,
                     )
                 self._update_violation_status_unsafe(candidates)
+                self._sync_runtime_context_unsafe()
+                self._status.updated_at = datetime.now()
                 self._overlay.update(self._status)
 
             # 保存违规证据
@@ -316,35 +324,37 @@ class Application:
         self._status.violation_message = ""
         self._status.last_violation = None
 
+    def _sync_runtime_context_unsafe(self) -> None:
+        """同步程序运行态到监控面板（调用方必须加锁）。"""
+
+        run_mode = config.RunMode(config.RUN_MODE)
+        scores = getattr(self._detector, "_cached_team_scores", None)
+
+        apply_runtime_context(
+            self._status,
+            run_mode=run_mode.name,
+            signal_enabled=self._signal_file.is_enabled(),
+            queue_size=self._image_queue.qsize(),
+            queue_capacity=self._image_queue.maxsize,
+            map_name_en=self._collector.current_map_name_en,
+            cached_team_scores=scores,
+        )
+
     def _update_collected_data_unsafe(self, player: PlayerSnapshot, server: ServerSnapshot) -> None:
         """内部非线程安全方法，调用方必须加锁"""
-        self._status.map_name = server.map_name
-        player_ids = getattr(server, "player_ids", [])
-        self._status.player_count = len(player_ids)
-
-        self._status.data_values = {
-            "击杀": player.kills,
-            "死亡": player.deaths,
-            "武器": player.weapon or "未知",
-            "载具": player.vehicle or "无",
-            "争夺据点": player.active_objective or "无",
-        }
-        self._status.data_values = {k: v for k, v in self._status.data_values.items() if v is not None}
+        apply_collected_data(self._status, player, server)
 
     def _update_violation_status_unsafe(self, candidates: list[ViolationCandidate]) -> None:
         """内部非线程安全方法，调用方必须加锁"""
-        if not candidates:
-            self._status.has_violation = False
-            self._status.violation_type = None
-            self._status.violation_message = ""
-            return
+        apply_violation_status(self._status, candidates)
 
-        candidate = candidates[0]
-        self._status.has_violation = True
-        self._status.violation_type = candidate.rule_code
-        self._status.violation_message = candidate.message
-
-        log.warning("检测到违规：类型=%s，说明=%s", candidate.rule_code, candidate.message)
+        if candidates:
+            candidate = candidates[0]
+            log.warning(
+                "检测到违规：类型=%s，说明=%s",
+                candidate.rule_code,
+                candidate.message,
+            )
 
     def _run_single_image(self) -> None:
         if self._stop_event.is_set():
@@ -394,6 +404,7 @@ class Application:
                 self._status.data_values["图片状态"] = state.value
 
             self._status.next_action = "单图测试完成，不执行任何操作"
+            self._sync_runtime_context_unsafe()
             self._status.updated_at = datetime.now()
             self._overlay.update(self._status)
 
@@ -471,6 +482,7 @@ class Application:
                     self._status.data_values["图片状态"] = state.value
 
                 self._status.next_action = "图片识别与检测完成"
+                self._sync_runtime_context_unsafe()
                 self._status.updated_at = datetime.now()
                 self._overlay.update(self._status)
 
