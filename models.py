@@ -95,15 +95,43 @@ class RuntimeStatus:
 
     game_state: GameState = GameState.UNKNOWN
     map_name: str | None = None
+    map_name_en: str | None = None
     player_count: int = 0
 
     data_values: dict[str, Any] = field(
         default_factory=dict
     )
 
+    # 玩家监测数据
+    player_id: str | None = None
+    player_kills: int | None = None
+    player_deaths: int | None = None
+    player_kd: str | None = None
+    primary_weapon: str | None = None
+    secondary_weapon: str | None = None
+    gadget_1: str | None = None
+    gadget_2: str | None = None
+    vehicle: str | None = None
+    active_objective: str | None = None
+    api_summary: str | None = None
+
+    # 服务器监测数据
+    server_id: str | None = None
+    team_scores: str | None = None
+    objective_summary: str | None = None
+
+    # 程序运行态
+    run_mode: str = "NORMAL"
+    signal_enabled: bool = False
+    queue_size: int = 0
+    queue_capacity: int = 5
+
     has_violation: bool = False
     violation_type: str | None = None
     violation_message: str = ""
+    violation_candidates: list[dict[str, Any]] = field(
+        default_factory=list
+    )
 
     next_action: str = "等待任务"
 
