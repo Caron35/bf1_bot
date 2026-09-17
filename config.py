@@ -41,7 +41,7 @@ if RUN_MODE not in {
 # SINGLE_IMAGE 时填写单张图片；
 # FOLDER 时填写包含图片的目录。
 DEBUG_TARGET_PATH = Path(
-    r"D:\Python\bf1_bot\debug_output\unknown_20260912_180654_858200_1.png"
+    r"D:\Python\bf1_bot\sample\weapon\空爆迫击炮.png"
 )
 
 
@@ -135,7 +135,7 @@ KD_LIMIT = 4.0           # 最大 KD 限制
 KD_MIN_KILLS = 30        # 击杀数达到多少后，才开始检测 KD 限制
 
 VEHICLES_STAR_LIMIT=50
-
+SINGLE_PLAYER_VEHICLES_SCORE_LIMIT=150
 # ----------------------------
 # 2. 偷家检测 (Home Objective Violation)
 # ----------------------------

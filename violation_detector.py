@@ -269,28 +269,23 @@ class ViolationDetector:
         if not violation_found:
             vehicle_limit = getattr(config, "VEHICLES_STAR_LIMIT", 0)
             if vehicle_limit > 0:
-                # 修复IDE判定死代码：确保必定获取到 class_name
                 class_name = cache.get("class_name")
                 if not class_name:
                     class_name = self._safe_collect("collect_player_class", screenshot)
                     cache["class_name"] = class_name
 
-                # 仅对限制生效，且职业为飞行员/驾驶员触发
                 if class_name in ("飞行员", "驾驶员"):
                     if not cache.get("loadout"):
-                        cache["loadout"] = self._safe_collect("collect_current_player_loadout", screenshot) or {}
+                        cache["loadout"] = self._safe_collect("collect_current_player_loadout",
+                                                              screenshot) or {}
 
                     vehicle_type = cache["loadout"].get("vehicle_type")
                     if vehicle_type:
-                        # 局部引入避免循环依赖
                         from weapon_data import VEHICLE_CATEGORY_TRANSLATIONS
                         cn_vehicle_name = VEHICLE_CATEGORY_TRANSLATIONS.get(vehicle_type)
 
                         if cn_vehicle_name:
-                            # 触发 OCR 以获取玩家真实 ID 以供查询
                             player_id_full = self._safe_collect("collect_player_id", screenshot)
-
-                            # 提取无前缀的纯净游戏ID (依赖于 API 修正匹配结果)
                             api_data = self._collector.get_last_matched_api_data()
                             pure_name = api_data.get("name") if api_data else None
 
@@ -300,15 +295,63 @@ class ViolationDetector:
                                     pure_name, cn_vehicle_name, vehicle_limit
                                 )
                                 if is_violating:
+                                    # 【修改点】：优化文案，使喊话内容更通顺
                                     candidate = self._create_candidate(
                                         "vehicle_star_limit",
-                                        f"载具超星 ({cn_vehicle_name} {current_stars}星, 限制{vehicle_limit}星)"
+                                        f"载具超星(开{cn_vehicle_name}{current_stars}星超过{vehicle_limit}星限制)"
                                     )
-                                    # 将 ID 挂载给 candidate，外层可以跳过重复 OCR
                                     candidate.player_id = player_id_full
                                     candidates.append(candidate)
                                     violation_found = True
         # === 高星载具限制判定结束 ===
+
+        # === 新增：劣势单人载具判定 ===
+        if not violation_found:
+            sp_score_limit = getattr(config, "SINGLE_PLAYER_VEHICLES_SCORE_LIMIT", 0)
+            if sp_score_limit > 0:
+                class_name = cache.get("class_name")
+                if not class_name:
+                    class_name = self._safe_collect("collect_player_class", screenshot)
+                    cache["class_name"] = class_name
+
+                if class_name == "驾驶员":
+                    if not cache.get("loadout"):
+                        cache["loadout"] = self._safe_collect("collect_current_player_loadout",
+                                                              screenshot) or {}
+
+                    vehicle_type = cache["loadout"].get("vehicle_type")
+
+                    # 仅针对轻型坦克和火炮装甲车
+                    if vehicle_type in ("LIGHT TANK", "ARTILLERY TRUCK"):
+                        if cache["team_scores"] is None:
+                            cache["team_scores"] = self._get_cached_team_scores(screenshot)
+                        if cache["player_team"] is None:
+                            cache["player_team"] = self._safe_collect("collect_player_team", screenshot)
+
+                        team_scores = cache["team_scores"]
+                        player_team = cache["player_team"]
+
+                        if team_scores and player_team:
+                            left_score, right_score = team_scores
+                            score_gap = abs(left_score - right_score)
+
+                            # 如果分差达到设定的阈值
+                            if score_gap >= sp_score_limit:
+                                leading_team = "TEAM1" if left_score > right_score else (
+                                    "TEAM2" if right_score > left_score else None)
+
+                                # 如果当前存在优势方，且玩家不在优势方（即处于劣势方）
+                                if leading_team and player_team != leading_team:
+                                    from weapon_data import VEHICLE_CATEGORY_TRANSLATIONS
+                                    cn_vehicle_name = VEHICLE_CATEGORY_TRANSLATIONS.get(vehicle_type,
+                                                                                        "单人载具")
+
+                                    candidates.append(
+                                        self._create_candidate("disadvantage_single_vehicle",
+                                                               f"劣势单载(分差{score_gap}开{cn_vehicle_name})")
+                                    )
+                                    violation_found = True
+        # === 劣势单人载具判定结束 ===
 
         map_name_en = self._current_en_map
         if not violation_found and getattr(config, "ENABLE_HOME_OBJECTIVE_VIOLATION", False) and map_name_en and not is_rule_disabled(map_name_en, "home_objective_violation"):
