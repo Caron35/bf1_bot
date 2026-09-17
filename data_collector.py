@@ -508,6 +508,22 @@ class GameDataCollector:
             return None
 
     def collect_player_id(self, screenshot: np.ndarray) -> str | None:
+        """
+        从截图中识别玩家 ID 和战队。
+
+        识别规则：
+
+        1. 玩家名称区域可能是：
+           [ABC] PlayerName
+
+        2. 战队名称位于左右方括号之间；
+        3. 玩家 ID 位于右方括号之后；
+        4. 战队包含方括号，但最终返回结果时只保留战队文字；
+        5. 玩家 ID 不包含方括号；
+        6. 优先使用整块 OCR + 正则解析；
+        7. 整块 OCR 失败时，再使用括号模板定位进行分区域 OCR。
+        """
+
         if not self._validate_screenshot(screenshot):
             return None
 
@@ -521,146 +537,450 @@ class GameDataCollector:
         ocr_player_name = ""
         ocr_clan_tag = ""
 
-        # 内部辅助函数
-        @staticmethod
+        # ========================================================
+        # 内部辅助函数 (去除了 @staticmethod 装饰器以避免抛出 TypeError)
+        # ========================================================
+
         def clean_clan_text(text: str) -> str:
+            """
+            清理战队名称。
+
+            战队可能包含：
+            [ABC]
+            ABC
+            【ABC】
+            等形式。
+            """
             text = str(text or "").strip()
-            text = text.strip(" []【】（）(){}<>《》")
-            text = re.sub(r"[^a-zA-Z0-9_-]", "", text)
+
+            # 去除常见左右括号
+            text = text.strip(
+                " []【】（）(){}<>《》"
+            )
+
+            # 战队名称通常只允许英文、数字、下划线和连字符
+            text = re.sub(
+                r"[^a-zA-Z0-9_-]",
+                "",
+                text,
+            )
+
             return text.strip()
 
-        @staticmethod
         def clean_player_name(text: str) -> str:
+            """
+            清理玩家 ID。
+
+            玩家 ID 不包含战队方括号，因此：
+            1. 先去除可能混入的战队部分；
+            2. 再去除非法字符；
+            3. 最终只保留英文、数字、下划线和连字符。
+            """
             text = str(text or "").strip()
-            text = re.sub(r"\[[^\]]*\]", "", text)
-            text = re.sub(r"【[^】]*】", "", text)
-            text = re.sub(r"（[^）]*）", "", text)
-            text = re.sub(r"\([^)]*\)", "", text)
-            text = re.sub(r"\s+", "", text)
-            text = re.sub(r"[^a-zA-Z0-9_-]", "", text)
+
+            # 如果 OCR 结果中仍然包含 [战队]，先去掉
+            text = re.sub(
+                r"\[[^\]]*\]",
+                "",
+                text,
+            )
+
+            text = re.sub(
+                r"【[^】]*】",
+                "",
+                text,
+            )
+
+            text = re.sub(
+                r"（[^）]*）",
+                "",
+                text,
+            )
+
+            text = re.sub(
+                r"\([^)]*\)",
+                "",
+                text,
+            )
+
+            # 去除空白
+            text = re.sub(
+                r"\s+",
+                "",
+                text,
+            )
+
+            # 玩家 ID 只保留常见合法字符
+            text = re.sub(
+                r"[^a-zA-Z0-9_-]",
+                "",
+                text,
+            )
+
             return text.strip()
 
-        @staticmethod
         def normalize_ocr_text(text: str) -> str:
+            """
+            统一处理 OCR 返回文本。
+            """
             text = str(text or "")
-            text = text.replace("【", "[").replace("】", "]").replace("（", "(").replace("）", ")").replace("｜",
-                                                                                                        "|").replace(
-                "丨", "|")
-            text = re.sub(r"[\r\n\t]+", " ", text)
-            text = re.sub(r"\s+", " ", text)
+
+            # 统一括号
+            text = (
+                text.replace("【", "[")
+                .replace("】", "]")
+                .replace("（", "(")
+                .replace("）", ")")
+                .replace("｜", "|")
+                .replace("丨", "|")
+            )
+
+            # 清理换行和连续空格
+            text = re.sub(
+                r"[\r\n\t]+",
+                " ",
+                text,
+            )
+
+            text = re.sub(
+                r"\s+",
+                " ",
+                text,
+            )
+
             return text.strip()
 
         def parse_full_text(raw_text: str) -> tuple[str, str]:
+            """
+            从完整 OCR 文本中解析：
+
+            [CLAN] PLAYER_ID
+
+            返回：
+            clan_tag, player_name
+            """
             text = normalize_ocr_text(raw_text)
+
             if not text:
                 return "", ""
 
-            bracket_match = re.search(r"\[\s*([^\]]+?)\s*\]\s*(.+)$", text)
+            # 优先解析 [战队] 玩家ID
+            bracket_match = re.search(
+                r"\[\s*([^\]]+?)\s*\]\s*(.+)$",
+                text,
+            )
+
             if bracket_match:
                 clan_raw = bracket_match.group(1)
                 player_raw = bracket_match.group(2)
-                return clean_clan_text(clan_raw), clean_player_name(player_raw)
 
+                clan = clean_clan_text(clan_raw)
+                player = clean_player_name(player_raw)
+
+                return clan, player
+
+            # 兼容没有方括号，但 OCR 可能识别成：
+            # ABC PlayerName
+            #
+            # 这里不主动猜测战队，避免把玩家 ID 的第一部分误判为战队。
             return "", clean_player_name(text)
 
-        # 第一步：整块OCR
+        # ========================================================
+        # 第一步：优先对整个玩家名称区域进行 OCR
+        # ========================================================
+
         try:
-            crop_name_area = self._crop(screenshot, box)
-            gray = cv2.cvtColor(crop_name_area, cv2.COLOR_BGR2GRAY)
+            crop_name_area = self._crop(
+                screenshot,
+                box,
+            )
+
+            gray = cv2.cvtColor(
+                crop_name_area,
+                cv2.COLOR_BGR2GRAY,
+            )
+
+            # 先进行一次整块 OCR
             raw_full_text = self._ocr.recognize(gray) or ""
             raw_full_text = normalize_ocr_text(raw_full_text)
 
             if raw_full_text:
-                ocr_clan_tag, ocr_player_name = parse_full_text(raw_full_text)
-                log.info(
-                    f"[详情] 玩家名称整块OCR: 原文='{raw_full_text}', 初步解析战队='{ocr_clan_tag}', ID='{ocr_player_name}'")
-        except Exception as error:
-            log.warning("玩家名称区域整块 OCR 失败：%s", error)
+                ocr_clan_tag, ocr_player_name = parse_full_text(
+                    raw_full_text
+                )
 
-        # 第二步：分区OCR (如果整块失败)
+                log.info(
+                    "玩家名称区域整块 OCR：原文=%r，战队=%r，玩家ID=%r",
+                    raw_full_text,
+                    ocr_clan_tag,
+                    ocr_player_name,
+                )
+
+        except Exception as error:
+            log.warning(
+                "玩家名称区域整块 OCR 失败：%s",
+                error,
+            )
+
+        # ========================================================
+        # 第二步：如果整块 OCR 没有成功识别 ID，
+        # 使用左右方括号模板进行分区 OCR
+        # ========================================================
+
         if not ocr_player_name:
             try:
-                crop_name_area = self._crop(screenshot, box)
-                gray = cv2.cvtColor(crop_name_area, cv2.COLOR_BGR2GRAY)
+                crop_name_area = self._crop(
+                    screenshot,
+                    box,
+                )
+
+                gray = cv2.cvtColor(
+                    crop_name_area,
+                    cv2.COLOR_BGR2GRAY,
+                )
+
                 height, width = gray.shape
 
-                left_bracket = self.bracket_templates.get("left")
-                right_bracket = self.bracket_templates.get("right")
+                left_bracket = self.bracket_templates.get(
+                    "left"
+                )
+                right_bracket = self.bracket_templates.get(
+                    "right"
+                )
 
-                left_x = None;
+                left_x = None
                 left_width = 0
-                right_x = None;
+                right_x = None
                 right_width = 0
 
+                # ------------------------------------------------
+                # 查找左方括号
+                # ------------------------------------------------
                 if left_bracket is not None:
-                    if left_bracket.shape[0] <= height and left_bracket.shape[1] <= width:
-                        result_left = cv2.matchTemplate(gray, left_bracket, cv2.TM_CCOEFF_NORMED)
-                        _, left_score, _, left_location = cv2.minMaxLoc(result_left)
+                    if (
+                            left_bracket.shape[0] <= height
+                            and left_bracket.shape[1] <= width
+                    ):
+                        result_left = cv2.matchTemplate(
+                            gray,
+                            left_bracket,
+                            cv2.TM_CCOEFF_NORMED,
+                        )
+
+                        _, left_score, _, left_location = (
+                            cv2.minMaxLoc(result_left)
+                        )
+
                         if left_score >= 0.75:
                             left_x = int(left_location[0])
                             left_width = int(left_bracket.shape[1])
 
-                if left_x is not None and right_bracket is not None:
-                    search_start = left_x + left_width + 1
-                    search_end = min(width, left_x + 180)
-                    if search_end > search_start and right_bracket.shape[0] <= height and right_bracket.shape[1] <= (
-                            search_end - search_start):
-                        search_area = gray[:, search_start:search_end]
-                        result_right = cv2.matchTemplate(search_area, right_bracket, cv2.TM_CCOEFF_NORMED)
-                        _, right_score, _, right_location = cv2.minMaxLoc(result_right)
-                        if right_score >= 0.70:
-                            right_x = search_start + int(right_location[0])
-                            right_width = int(right_bracket.shape[1])
+                            log.debug(
+                                "检测到左方括号：x=%s，score=%.3f",
+                                left_x,
+                                left_score,
+                            )
 
-                if left_x is not None and right_x is not None and right_x > left_x:
+                # ------------------------------------------------
+                # 查找右方括号
+                # 只在左方括号右侧搜索，避免匹配到其他内容
+                # ------------------------------------------------
+                if (
+                        left_x is not None
+                        and right_bracket is not None
+                ):
+                    search_start = left_x + left_width + 1
+                    search_end = min(
+                        width,
+                        left_x + 180,
+                    )
+
+                    if (
+                            search_end > search_start
+                            and right_bracket.shape[0] <= height
+                            and right_bracket.shape[1]
+                            <= (search_end - search_start)
+                    ):
+                        search_area = gray[
+                            :,
+                            search_start:search_end,
+                        ]
+
+                        result_right = cv2.matchTemplate(
+                            search_area,
+                            right_bracket,
+                            cv2.TM_CCOEFF_NORMED,
+                        )
+
+                        _, right_score, _, right_location = (
+                            cv2.minMaxLoc(result_right)
+                        )
+
+                        if right_score >= 0.70:
+                            right_x = (
+                                    search_start
+                                    + int(right_location[0])
+                            )
+                            right_width = int(
+                                right_bracket.shape[1]
+                            )
+
+                            log.debug(
+                                "检测到右方括号：x=%s，score=%.3f",
+                                right_x,
+                                right_score,
+                            )
+
+                # ------------------------------------------------
+                # 左右括号都识别成功
+                # ------------------------------------------------
+                if (
+                        left_x is not None
+                        and right_x is not None
+                        and right_x > left_x
+                ):
                     clan_start = left_x + left_width
                     clan_end = right_x
 
+                    # 战队内容区域
                     if clan_end > clan_start:
-                        clan_crop = gray[:, clan_start:clan_end]
+                        clan_crop = gray[
+                            :,
+                            clan_start:clan_end,
+                        ]
+
+                        # 玩家 ID 从右方括号之后开始
                         player_start = right_x + right_width
-                        player_crop = gray[:, player_start:width]
+                        player_crop = gray[
+                            :,
+                            player_start:width,
+                        ]
 
-                        raw_clan = self._ocr.recognize(clan_crop) or ""
-                        raw_player = self._ocr.recognize(player_crop) or ""
+                        raw_clan = self._ocr.recognize(
+                            clan_crop
+                        ) or ""
 
-                        ocr_clan_tag = clean_clan_text(raw_clan)
-                        ocr_player_name = clean_player_name(raw_player)
+                        raw_player = self._ocr.recognize(
+                            player_crop
+                        ) or ""
+
+                        ocr_clan_tag = clean_clan_text(
+                            raw_clan
+                        )
+                        ocr_player_name = clean_player_name(
+                            raw_player
+                        )
+
                         log.info(
-                            f"[详情] 括号分区OCR: 战队原文='{raw_clan}'->'{ocr_clan_tag}', ID原文='{raw_player}'->'{ocr_player_name}'")
+                            "括号分区 OCR："
+                            "战队原文=%r，战队=%r，"
+                            "ID原文=%r，ID=%r",
+                            raw_clan,
+                            ocr_clan_tag,
+                            raw_player,
+                            ocr_player_name,
+                        )
 
+                # ------------------------------------------------
+                # 只找到左括号时的兜底逻辑
+                # ------------------------------------------------
                 elif left_x is not None:
+                    # 从左括号后方截取较大区域，再用正则解析
                     fallback_start = left_x
-                    fallback_crop = gray[:, fallback_start:width]
-                    raw_fallback = self._ocr.recognize(fallback_crop) or ""
-                    fallback_text = normalize_ocr_text(raw_fallback)
-                    fallback_clan, fallback_player = parse_full_text(fallback_text)
+                    fallback_crop = gray[
+                        :,
+                        fallback_start:width,
+                    ]
 
-                    if fallback_clan: ocr_clan_tag = fallback_clan
-                    if fallback_player: ocr_player_name = fallback_player
+                    raw_fallback = self._ocr.recognize(
+                        fallback_crop
+                    ) or ""
+
+                    fallback_text = normalize_ocr_text(
+                        raw_fallback
+                    )
+
+                    fallback_clan, fallback_player = (
+                        parse_full_text(fallback_text)
+                    )
+
+                    if fallback_clan:
+                        ocr_clan_tag = fallback_clan
+
+                    if fallback_player:
+                        ocr_player_name = fallback_player
+
                     log.info(
-                        f"[详情] 单括号兜底OCR: 原文='{fallback_text}', 战队='{ocr_clan_tag}', ID='{ocr_player_name}'")
+                        "单括号兜底 OCR：原文=%r，战队=%r，ID=%r",
+                        fallback_text,
+                        ocr_clan_tag,
+                        ocr_player_name,
+                    )
 
             except Exception as error:
-                log.warning("使用括号模板分区识别玩家 ID 失败：%s", error)
+                log.warning(
+                    "使用括号模板分区识别玩家 ID 失败：%s",
+                    error,
+                )
 
-        ocr_clan_tag = clean_clan_text(ocr_clan_tag)
-        ocr_player_name = clean_player_name(ocr_player_name)
+        # ========================================================
+        # 第三步：最终清洗
+        # ========================================================
+
+        ocr_clan_tag = clean_clan_text(
+            ocr_clan_tag
+        )
+
+        ocr_player_name = clean_player_name(
+            ocr_player_name
+        )
 
         if not ocr_player_name:
-            log.warning("[详情] 玩家 ID 识别最终失败")
+            log.warning(
+                "玩家 ID 识别失败：战队=%r，玩家ID为空",
+                ocr_clan_tag,
+            )
             return None
 
         if self._is_test_mode():
+            log.info(
+                "[测试模式] 玩家ID识别结果："
+                "战队='%s'，玩家ID='%s'",
+                ocr_clan_tag,
+                ocr_player_name,
+            )
+
+        # ========================================================
+        # 第四步：测试模式不访问 API
+        # ========================================================
+
+        if self._is_test_mode():
             self._current_matched_api_data = {
-                "ocr_raw_name": ocr_player_name, "ocr_raw_clan": ocr_clan_tag,
-                "match_status": "测试模式跳过API", "status_code": 3, "api_is_ok": False, "last_update_time": 0,
+                "ocr_raw_name": ocr_player_name,
+                "ocr_raw_clan": ocr_clan_tag,
+                "match_status": "测试模式跳过API",
+                "status_code": 3,
+                "api_is_ok": False,
+                "last_update_time": 0,
             }
-            log.info(f"[详情] 最终识别玩家ID: {f'[{ocr_clan_tag}] ' if ocr_clan_tag else ''}{ocr_player_name}")
-            return f"[{ocr_clan_tag}] {ocr_player_name}" if ocr_clan_tag else ocr_player_name
+
+            if ocr_clan_tag:
+                return (
+                    f"[{ocr_clan_tag}] "
+                    f"{ocr_player_name}"
+                )
+
+            return ocr_player_name
+
+        # ========================================================
+        # 第五步：正常模式进行 API 玩家池匹配
+        # ========================================================
 
         self._update_player_pool_if_needed()
-        match_info = self._get_matched_player_name(ocr_player_name)
+
+        match_info = self._get_matched_player_name(
+            ocr_player_name
+        )
 
         api_payload = {
             "ocr_raw_name": ocr_player_name,
@@ -671,26 +991,48 @@ class GameDataCollector:
             "last_update_time": match_info["last_update_time"],
         }
 
+        # API 完全匹配或高置信度匹配
         if match_info["status_code"] in (1, 2):
             best_match = match_info.get("best_match")
+
             if best_match:
                 best_name_lower = best_match.lower()
-                api_player_dict = self.player_pool_cache.get(best_name_lower, {})
+                api_player_dict = self.player_pool_cache.get(
+                    best_name_lower,
+                    {},
+                )
 
-                final_name = api_player_dict.get("name", best_match)
-                final_clan = api_player_dict.get("platoon", "")
+                final_name = api_player_dict.get(
+                    "name",
+                    best_match,
+                )
+
+                final_clan = api_player_dict.get(
+                    "platoon",
+                    "",
+                )
 
                 api_payload.update(api_player_dict)
                 self._current_matched_api_data = api_payload
 
-                final_output = f"[{final_clan}] {final_name}" if final_clan else final_name
-                log.info(f"[详情] 最终识别玩家ID (经API修正): {final_output}")
-                return final_output
+                if final_clan:
+                    return (
+                        f"[{final_clan}] "
+                        f"{final_name}"
+                    )
 
+                return final_name
+
+        # API 没有匹配成功，返回 OCR 结果
         self._current_matched_api_data = api_payload
-        final_output = f"[{ocr_clan_tag}] {ocr_player_name}" if ocr_clan_tag else ocr_player_name
-        log.info(f"[详情] 最终识别玩家ID (OCR直出): {final_output}")
-        return final_output
+
+        if ocr_clan_tag:
+            return (
+                f"[{ocr_clan_tag}] "
+                f"{ocr_player_name}"
+            )
+
+        return ocr_player_name
 
     def collect_player_team(self, screenshot: np.ndarray) -> str | None:
         if not self._validate_screenshot(screenshot):
@@ -972,4 +1314,3 @@ class GameDataCollector:
     def collect_server(self, screenshot: np.ndarray) -> ServerSnapshot:
         map_name = self.current_map_name_en
         return ServerSnapshot(map_name=map_name)
-
