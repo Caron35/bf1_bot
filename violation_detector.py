@@ -88,8 +88,14 @@ class ViolationDetector:
 
         if player_candidates:
             id_start = time.time()
-            player_id = self._safe_collect("collect_player_id", screenshot)
-            id_elapsed = (time.time() - id_start) * 1000
+            # 检查在子流程中是否已经提取过 player_id (防止载具检测造成重复OCR)
+            existing_id = next((c.player_id for c in player_candidates if c.player_id), None)
+            if existing_id:
+                player_id = existing_id
+                id_elapsed = (time.time() - id_start) * 1000
+            else:
+                player_id = self._safe_collect("collect_player_id", screenshot)
+                id_elapsed = (time.time() - id_start) * 1000
 
             if player_id:
                 log.info(f"--- [性能] 步骤：OCR与API匹配ID | 耗时: {id_elapsed:.2f} ms | 最终ID: {player_id} ---")
@@ -258,6 +264,51 @@ class ViolationDetector:
                                 self._create_candidate(rule.get("code"), f"使用{cn_detail}"))
                             violation_found = True
                             break
+
+        # === 新增：高星载具限制判定 ===
+        if not violation_found:
+            vehicle_limit = getattr(config, "VEHICLES_STAR_LIMIT", 0)
+            if vehicle_limit > 0:
+                # 修复IDE判定死代码：确保必定获取到 class_name
+                class_name = cache.get("class_name")
+                if not class_name:
+                    class_name = self._safe_collect("collect_player_class", screenshot)
+                    cache["class_name"] = class_name
+
+                # 仅对限制生效，且职业为飞行员/驾驶员触发
+                if class_name in ("飞行员", "驾驶员"):
+                    if not cache.get("loadout"):
+                        cache["loadout"] = self._safe_collect("collect_current_player_loadout", screenshot) or {}
+
+                    vehicle_type = cache["loadout"].get("vehicle_type")
+                    if vehicle_type:
+                        # 局部引入避免循环依赖
+                        from weapon_data import VEHICLE_CATEGORY_TRANSLATIONS
+                        cn_vehicle_name = VEHICLE_CATEGORY_TRANSLATIONS.get(vehicle_type)
+
+                        if cn_vehicle_name:
+                            # 触发 OCR 以获取玩家真实 ID 以供查询
+                            player_id_full = self._safe_collect("collect_player_id", screenshot)
+
+                            # 提取无前缀的纯净游戏ID (依赖于 API 修正匹配结果)
+                            api_data = self._collector.get_last_matched_api_data()
+                            pure_name = api_data.get("name") if api_data else None
+
+                            if pure_name:
+                                from vehicle_scraper import check_vehicle_star_limit
+                                is_violating, current_stars = check_vehicle_star_limit(
+                                    pure_name, cn_vehicle_name, vehicle_limit
+                                )
+                                if is_violating:
+                                    candidate = self._create_candidate(
+                                        "vehicle_star_limit",
+                                        f"载具超星 ({cn_vehicle_name} {current_stars}星, 限制{vehicle_limit}星)"
+                                    )
+                                    # 将 ID 挂载给 candidate，外层可以跳过重复 OCR
+                                    candidate.player_id = player_id_full
+                                    candidates.append(candidate)
+                                    violation_found = True
+        # === 高星载具限制判定结束 ===
 
         map_name_en = self._current_en_map
         if not violation_found and getattr(config, "ENABLE_HOME_OBJECTIVE_VIOLATION", False) and map_name_en and not is_rule_disabled(map_name_en, "home_objective_violation"):

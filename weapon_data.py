@@ -574,6 +574,23 @@ VEHICLE_LOADOUTS: dict[str, dict[str, dict[str, list[str]]],] = {
     },
 }
 
+# ============================================================
+# 载具中英文映射（用于星数检测 API 对应）
+# ============================================================
+VEHICLE_CATEGORY_TRANSLATIONS = {
+    "LANDSHIP": "巡航坦克",
+    "HEAVY TANK": "重型坦克",
+    "LIGHT TANK": "轻型坦克",
+    "ARTILLERY TRUCK": "火炮装甲车",
+    "ASSAULT TANK": "攻击坦克",     # 对应游戏内的圣沙蒙(St. Chamond)
+    "ASSAULT TRUCK": "突击装甲车",   # 对应游戏内的普提洛夫(Putilov-Garford)
+    "ATTACK PLANE": "攻击机",
+    "BOMBER": "轰炸机",
+    "FIGHTER": "战斗机",
+    "HEAVY BOMBER": "重型轰炸机",
+}
+
+
 
 # ============================================================
 # 名称清理和字典建立
