@@ -112,6 +112,9 @@ class Application:
             observation_callback=self._on_state_observed,
         )
 
+        # 【新增】：游戏内获取地图冷却时间，防止频繁按ESC
+        self._last_map_retry_time = 0.0
+
     def _update_status(self, **kwargs) -> None:
         """线程安全的更新悬浮窗状态的方法"""
         with self._status_lock:
@@ -256,6 +259,39 @@ class Application:
                 self._update_status(next_action="等待进入观战状态")
                 self._stop_event.wait(config.SCAN_INTERVAL_SECONDS)
                 continue
+
+            # ===============================================
+            # 【新增】：如果已在观战状态，但地图仍为未知，则按 ESC 呼出菜单重新识别
+            # ===============================================
+            if self._collector.get_current_map_name_en() is None:
+                current_time = time.monotonic()
+                # 30秒内不重复按 ESC，防止识别一直失败导致鬼畜操作
+                if current_time - self._last_map_retry_time > 30.0:
+                    self._last_map_retry_time = current_time
+                    self._update_status(next_action="地图未知，正在按 ESC 尝试获取地图...")
+                    log.info("当前观战地图未知，启动游戏内地图识别补救流程...")
+
+                    if self._controller.press_key("esc"):
+                        # 等待菜单动画展开
+                        self._stop_event.wait(1.5)
+
+                        # 截取此时包含了地图名称的画面
+                        menu_screenshot = self._game_state_recognizer.capture_image()
+                        if menu_screenshot is not None:
+                            self._collector.collect_ingame_map_name(menu_screenshot)
+
+                        # 再次按 ESC 关闭菜单
+                        self._controller.press_key("esc")
+                        # 等待菜单动画收起
+                        self._stop_event.wait(1.0)
+
+                        if self._collector.get_current_map_name_en() is not None:
+                            map_cn = self._collector.get_current_map_name_cn() or "未知"
+                            self._update_status(map_name=map_cn)
+                        else:
+                            log.warning("游戏内地图识别失败。你可以在 config.py 中调整 INGAME_MAP_NAME_REGION 坐标。")
+                    else:
+                        log.warning("按键 ESC 失败，无法进行游戏内地图识别。")
 
             # ===============================================
             # 队列检查：若队列大于等于 5，暂停截图并等待消费

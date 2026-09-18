@@ -297,6 +297,8 @@ EVIDENCE_CROP_GLOBAL = (684, 133, 1236, 215)
 # 3. 偷家检测证据 (优势偷家,开局偷家)
 EVIDENCE_CROP_STEALING = (684, 92, 1236, 380)
 
+# 游戏内按 ESC 呼出菜单时的地图名称所在区域
+INGAME_MAP_NAME_REGION = (1560, 30, 1880, 53)
 
 EVIDENCE_CROP_MAPPINGS = {
     # --- 击杀/KD 违规 ---
