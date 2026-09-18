@@ -41,7 +41,7 @@ if RUN_MODE not in {
 # SINGLE_IMAGE 时填写单张图片；
 # FOLDER 时填写包含图片的目录。
 DEBUG_TARGET_PATH = Path(
-    r"D:\Python\bf1_bot\sample\weapon\空爆迫击炮.png"
+    r"D:\Python\bf1_bot\sample\weapon\full.jpg"
 )
 
 
