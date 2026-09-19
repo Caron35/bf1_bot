@@ -64,12 +64,13 @@ class ViolationDetector:
         # =========================================================
         if en_map:
             scores = self._get_cached_team_scores(screenshot)
-            if scores and max(scores[0], scores[1]) >= 900:
-                log.info("[地图保护] 优势方比分达到 900 以上，清除地图缓存，停止地图相关的所有检测。")
-                self._collector.current_map_name_en = None
-                self._collector.current_map_name_cn = None
-                en_map = None
-                cn_map = None
+            if scores:  # 已经过严格校验，必然是 (int, int)
+                if max(scores[0], scores[1]) >= 900:
+                    log.info("[地图保护] 优势方比分达到 900 以上，清除地图缓存，停止地图相关的所有检测。")
+                    self._collector.current_map_name_en = None
+                    self._collector.current_map_name_cn = None
+                    en_map = None
+                    cn_map = None
 
         self._current_en_map = en_map
         self.last_server = ServerSnapshot(map_name=cn_map)
@@ -81,7 +82,8 @@ class ViolationDetector:
         if is_test_mode:
             candidates = self._detect_test_mode(screenshot)
             total_elapsed = (time.time() - total_start) * 1000
-            log.info(f"========== 🏁 测试模式检测结束 | 发现 {len(candidates)} 项违规 | 总耗时: {total_elapsed:.2f} ms ==========")
+            log.info(
+                f"========== 🏁 测试模式检测结束 | 发现 {len(candidates)} 项违规 | 总耗时: {total_elapsed:.2f} ms ==========")
             return candidates
 
         player_candidates = self._detect_player_flow(screenshot)
@@ -107,7 +109,8 @@ class ViolationDetector:
                 candidate.player_id = player_id
 
                 # 若是玩家自身违规且无法识别ID，则丢弃
-                if not player_id and candidate.rule_code not in ["map_imbalance", "all_objectives", "point_imbalance", "home_objective_violation"]:
+                if not player_id and candidate.rule_code not in ["map_imbalance", "all_objectives", "point_imbalance",
+                                                                 "home_objective_violation"]:
                     log.warning(f"🛡️ 识别到个人违规 [{candidate.rule_code}]，但未能提取玩家ID，放弃本次判定。")
                     continue
 
@@ -130,7 +133,8 @@ class ViolationDetector:
 
         total_elapsed = (time.time() - total_start) * 1000
         if candidates:
-            log.warning(f"========== 🏁 违规检测结束 | 共计发现 {len(candidates)} 项违规 | 总耗时: {total_elapsed:.2f} ms ==========")
+            log.warning(
+                f"========== 🏁 违规检测结束 | 共计发现 {len(candidates)} 项违规 | 总耗时: {total_elapsed:.2f} ms ==========")
         else:
             log.info(f"========== 🏁 违规检测结束 | 未发现任何违规 | 总耗时: {total_elapsed:.2f} ms ==========")
 
@@ -295,7 +299,6 @@ class ViolationDetector:
                                     pure_name, cn_vehicle_name, vehicle_limit
                                 )
                                 if is_violating:
-                                    # 【修改点】：优化文案，使喊话内容更通顺
                                     candidate = self._create_candidate(
                                         "vehicle_star_limit",
                                         f"载具超星(开{cn_vehicle_name}{current_stars}星超过{vehicle_limit}星限制)"
@@ -354,12 +357,15 @@ class ViolationDetector:
         # === 劣势单人载具判定结束 ===
 
         map_name_en = self._current_en_map
-        if not violation_found and getattr(config, "ENABLE_HOME_OBJECTIVE_VIOLATION", False) and map_name_en and not is_rule_disabled(map_name_en, "home_objective_violation"):
+        if not violation_found and getattr(config, "ENABLE_HOME_OBJECTIVE_VIOLATION",
+                                           False) and map_name_en and not is_rule_disabled(map_name_en,
+                                                                                           "home_objective_violation"):
             cache["team_scores"] = self._get_cached_team_scores(screenshot)
             cache["player_team"] = self._safe_collect("collect_player_team", screenshot)
             cache["active_obj"] = self._safe_collect("collect_active_objective", screenshot)
 
-            steal_res = self._check_home_steal(map_name_en, cache["team_scores"], cache["player_team"], cache["active_obj"])
+            steal_res = self._check_home_steal(map_name_en, cache["team_scores"], cache["player_team"],
+                                               cache["active_obj"])
             if steal_res:
                 candidates.extend(steal_res)
                 violation_found = True
@@ -398,7 +404,8 @@ class ViolationDetector:
 
         leading_team = "TEAM1" if left_score > right_score else "TEAM2"
 
-        if score_gap >= getattr(config, "SCORE_GAP_THRESHOLD", 300) and not is_rule_disabled(map_name_en, "map_imbalance"):
+        if score_gap >= getattr(config, "SCORE_GAP_THRESHOLD", 300) and not is_rule_disabled(map_name_en,
+                                                                                             "map_imbalance"):
             results.append(self._create_candidate("map_imbalance", f"比分不平衡 (分差 {score_gap})"))
 
         map_info = get_map_info(map_name_en)
@@ -407,7 +414,8 @@ class ViolationDetector:
             return results
 
         obj_counts = self._safe_collect("collect_team_objective_counts", screenshot)
-        if not obj_counts:
+        # 【修改】：严格防备 (None, None) 的情况
+        if not obj_counts or obj_counts[0] is None or obj_counts[1] is None:
             self._reset_timer("point_imbalance")
             return results
 
@@ -430,7 +438,8 @@ class ViolationDetector:
             else:
                 elapsed = time.monotonic() - self._condition_started_at["point_imbalance"]
                 if elapsed >= getattr(config, "SUSTAINED_IMBALANCE_SECONDS", 90):
-                    results.append(self._create_candidate("point_imbalance", f"压家: 优势方占据 {leading_obj_count}/{total_objs} 点持续 {elapsed:.0f}秒"))
+                    results.append(self._create_candidate("point_imbalance",
+                                                          f"压家: 优势方占据 {leading_obj_count}/{total_objs} 点持续 {elapsed:.0f}秒"))
         else:
             self._reset_timer("point_imbalance")
 
@@ -439,9 +448,11 @@ class ViolationDetector:
 
         return results
 
-    def _check_server_imbalance_test_mode(self, map_name_en: str | None, team_scores: tuple[int, int] | None, obj_counts: tuple[int, int] | None) -> list[ViolationCandidate]:
+    def _check_server_imbalance_test_mode(self, map_name_en: str | None, team_scores: tuple[int, int] | None,
+                                          obj_counts: tuple[int, int] | None) -> list[ViolationCandidate]:
         results = []
-        if not map_name_en or not team_scores or not obj_counts:
+        # 【修改】：严格防备 (None, None) 的情况
+        if not map_name_en or not team_scores or not obj_counts or obj_counts[0] is None or obj_counts[1] is None:
             return results
 
         left_score, right_score = team_scores
@@ -463,7 +474,8 @@ class ViolationDetector:
         pressure_limit = map_info.get("pressure_limit", 1)
         required_leading_objs = max(0, total_objs - pressure_limit)
 
-        if score_gap >= getattr(config, "SCORE_GAP_THRESHOLD", 300) and not is_rule_disabled(map_name_en, "map_imbalance"):
+        if score_gap >= getattr(config, "SCORE_GAP_THRESHOLD", 300) and not is_rule_disabled(map_name_en,
+                                                                                             "map_imbalance"):
             results.append(self._create_candidate("map_imbalance", f"比分不平衡 (分差 {score_gap})"))
 
         point_imbalance_condition = (
@@ -472,14 +484,19 @@ class ViolationDetector:
                 and total_objs > 0
         )
         if point_imbalance_condition and not is_rule_disabled(map_name_en, "point_imbalance"):
-            results.append(self._create_candidate("point_imbalance", f"测试模式压家触发: 优势方占据 {leading_obj_count}/{total_objs} 点"))
+            results.append(self._create_candidate("point_imbalance",
+                                                  f"测试模式压家触发: 优势方占据 {leading_obj_count}/{total_objs} 点"))
 
         if total_objs > 0 and leading_obj_count == total_objs and not is_rule_disabled(map_name_en, "all_objectives"):
             results.append(self._create_candidate("all_objectives", f"压家: 优势方占领了全部 {total_objs} 个据点"))
 
         return results
 
-    def _get_cached_team_scores(self, screenshot: Any) -> Any:
+    def _get_cached_team_scores(self, screenshot: Any) -> tuple[int, int] | None:
+        """
+        获取队伍比分（带缓存）。
+        【修改】：严格保证返回结果必须是 (int, int)，如果有任何一个未能识别，返回 None。
+        """
         now = time.monotonic()
         if now - self._last_team_scores_time < 10.0:
             if self._cached_team_scores is not None:
@@ -487,8 +504,12 @@ class ViolationDetector:
 
         scores = self._safe_collect("collect_team_scores", screenshot)
         self._last_team_scores_time = now
-        if scores is not None:
-            self._cached_team_scores = scores
+
+        # 严格过滤 (None, None) 或者单侧为 None 的情况
+        if scores and scores[0] is not None and scores[1] is not None:
+            self._cached_team_scores = (int(scores[0]), int(scores[1]))
+        else:
+            self._cached_team_scores = None
 
         return self._cached_team_scores
 
