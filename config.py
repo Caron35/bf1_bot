@@ -160,7 +160,7 @@ SCORE_GAP_THRESHOLD = 200
 # ② 占点不平衡：双方分差超过该值，且优势方点数达到 (总点数 - pressure_limit)
 POINT_IMBALANCE_SCORE_GAP_THRESHOLD = 100
 # 占点不平衡必须持续的时间（秒）: 1分半 = 90秒
-SUSTAINED_IMBALANCE_SECONDS = 90.0
+SUSTAINED_IMBALANCE_SECONDS = 30.0
 
 # ----------------------------
 # 4. 武器与兵种组合违规 (Weapon Loadout Violation)

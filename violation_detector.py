@@ -206,7 +206,8 @@ class ViolationDetector:
                     results.append(self._create_candidate(rule.get("code"), f"使用{cn_detail}"))
                     break
 
-        steal_res = self._check_home_steal(map_name_en, team_scores, player_team, active_obj)
+        # 【修改】传入 obj_counts 进行压制判定
+        steal_res = self._check_home_steal(map_name_en, team_scores, player_team, active_obj, obj_counts)
         if steal_res: results.extend(steal_res)
 
         server_res = self._check_server_imbalance_test_mode(map_name_en, team_scores, obj_counts)
@@ -227,7 +228,8 @@ class ViolationDetector:
 
         cache = {
             "kills": None, "deaths": None, "class_name": None,
-            "loadout": {}, "player_team": None, "active_obj": None, "team_scores": None
+            "loadout": {}, "player_team": None, "active_obj": None, "team_scores": None,
+            "obj_counts": None  # 新增缓存项
         }
 
         cache["kills"] = self._safe_collect("collect_player_kills", screenshot)
@@ -376,8 +378,11 @@ class ViolationDetector:
             cache["player_team"] = self._safe_collect("collect_player_team", screenshot)
             cache["active_obj"] = self._safe_collect("collect_active_objective", screenshot)
 
+            # 【修改】必须采集据点数量以供豁免判断
+            cache["obj_counts"] = self._safe_collect("collect_team_objective_counts", screenshot)
+
             steal_res = self._check_home_steal(map_name_en, cache["team_scores"], cache["player_team"],
-                                               cache["active_obj"])
+                                               cache["active_obj"], cache["obj_counts"])
             if steal_res:
                 candidates.extend(steal_res)
                 violation_found = True
@@ -426,7 +431,7 @@ class ViolationDetector:
             return results
 
         obj_counts = self._safe_collect("collect_team_objective_counts", screenshot)
-        # 【修改】：严格防备 (None, None) 的情况
+
         if not obj_counts or obj_counts[0] is None or obj_counts[1] is None:
             self._reset_timer("point_imbalance")
             return results
@@ -463,7 +468,6 @@ class ViolationDetector:
     def _check_server_imbalance_test_mode(self, map_name_en: str | None, team_scores: tuple[int, int] | None,
                                           obj_counts: tuple[int, int] | None) -> list[ViolationCandidate]:
         results = []
-        # 【修改】：严格防备 (None, None) 的情况
         if not map_name_en or not team_scores or not obj_counts or obj_counts[0] is None or obj_counts[1] is None:
             return results
 
@@ -507,7 +511,6 @@ class ViolationDetector:
     def _get_cached_team_scores(self, screenshot: Any) -> tuple[int, int] | None:
         """
         获取队伍比分（带缓存）。
-        【修改】：严格保证返回结果必须是 (int, int)，如果有任何一个未能识别，返回 None。
         """
         now = time.monotonic()
         if now - self._last_team_scores_time < 10.0:
@@ -517,7 +520,6 @@ class ViolationDetector:
         scores = self._safe_collect("collect_team_scores", screenshot)
         self._last_team_scores_time = now
 
-        # 严格过滤 (None, None) 或者单侧为 None 的情况
         if scores and scores[0] is not None and scores[1] is not None:
             self._cached_team_scores = (int(scores[0]), int(scores[1]))
         else:
@@ -559,7 +561,11 @@ class ViolationDetector:
 
         return False, ""
 
-    def _check_home_steal(self, map_name_en, team_scores, player_team, active_obj) -> list[ViolationCandidate]:
+    def _check_home_steal(self, map_name_en, team_scores, player_team, active_obj, obj_counts) -> list[
+        ViolationCandidate]:
+        """
+        【修改】接收 obj_counts，增加全线压制的合理进攻豁免
+        """
         if not (team_scores and active_obj and player_team):
             return []
 
@@ -573,6 +579,20 @@ class ViolationDetector:
         if not is_balanced and not is_losing_or_tied:
             map_info = get_map_info(map_name_en)
             if map_info:
+                # ==== 新增：全线压制的豁免逻辑 ====
+                if obj_counts and obj_counts[0] is not None and obj_counts[1] is not None:
+                    total_objs = map_info.get("objective_count", 0)
+                    if total_objs > 0:
+                        left_obj_count, right_obj_count = obj_counts
+                        leading_obj_count = left_obj_count if leading_team == "TEAM1" else right_obj_count
+
+                        # 如果优势方已经占据了 总点数-1 个点，说明只剩下最后的点在打，这种推进属于合理进攻，不视为偷家
+                        if leading_obj_count >= total_objs - 1:
+                            log.debug(
+                                f"[优势偷家豁免] 优势方已占据 {leading_obj_count}/{total_objs} 个点，触发全面压制豁免。")
+                            return []
+                # ===================================
+
                 team1_home = map_info.get("team1_home_objective")
                 team2_home = map_info.get("team2_home_objective")
                 is_stealing = (player_team == "TEAM1" and active_obj == team2_home) or \
