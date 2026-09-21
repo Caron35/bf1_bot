@@ -91,7 +91,7 @@ SCREEN_POINTS: dict[str, tuple[int, int]] = {
     "GO_ONLINE": (957, 613),
 
     # 服务器详情页面的加入按钮。
-    "SERVER_DETAIL_JOIN": (621, 430),
+    "SERVER_DETAIL_JOIN": (621, 348),
 
     # 收藏服务器列表中的 Noobonly 服务器。
     "FAVORITE_SERVER_NOOBONLY": (685, 252),
@@ -149,7 +149,7 @@ SCREEN_REGIONS: dict[
     "SERVER_DETAIL": (127, 70, 407, 116),
 
     # 收藏服务器列表中的 Noobonly。
-    "FAVORITE_SERVER": (396, 238, 501, 259),
+    "FAVORITE_SERVER": (300, 238, 501, 259),
 
     # 服务器浏览器页面。
     "SERVER_BROWSER": (1434, 145, 1516, 163),
@@ -217,6 +217,7 @@ STATE_KEYWORDS: dict[
 
     "FAVORITE_SERVER": (
         "NOOBONLY",
+        "10970733230670"
     ),
 
     "SERVER_BROWSER": (
