@@ -263,7 +263,7 @@ class Application:
             # ===============================================
             # 【新增】：如果已在观战状态，但地图仍为未知，则按 ESC 呼出菜单重新识别
             # ===============================================
-            if self._collector.get_current_map_name_en() is None:
+            if self._collector.get_current_map_name_en() is None and getattr(self._collector, "is_map_fetch_allowed", True):
                 current_time = time.monotonic()
                 # 30秒内不重复按 ESC，防止识别一直失败导致鬼畜操作
                 if current_time - self._last_map_retry_time > 30.0:
@@ -323,25 +323,16 @@ class Application:
     def _on_state_observed(self, state: GameState, screenshot: np.ndarray | None) -> None:
         if state != GameState.JOINING:
             return
-        if screenshot is None:
-            log.warning("识别到 JOINING，但没有可用截图，无法获取地图名称")
-            return
 
-        map_name_en = self._collector.collect_map_name(screenshot)
-
-        if map_name_en is None:
-            self._update_status(next_action="正在进入服务器，地图识别失败")
-            log.warning("JOINING 状态下地图名称识别失败")
-            return
-
-        map_name_cn = self._collector.get_current_map_name_cn()
-        display_map_name = map_name_cn or map_name_en or "未识别"
-
+        # ===============================================
+        # 【修改】：不再在加载界面执行 collect_map_name()，
+        # 仅更新状态显示，把地图识别任务留给战局内的 ESC 逻辑。
+        # ===============================================
         self._update_status(
-            map_name=display_map_name,
-            next_action=f"正在进入服务器，当前地图：{display_map_name}"
+            map_name="等待入局后获取...",
+            next_action="正在进入服务器，将等待部署完毕后获取地图"
         )
-        log.info("JOINING 地图识别完成：英文名=%s，中文名=%s", map_name_en, map_name_cn or "未知")
+        log.info("JOINING 状态确认，已跳过加载界面地图识别，将等待进入战局后按 ESC 获取。")
 
     def _on_state_machine_update(self, state: GameState, message: str) -> None:
         self._update_status(game_state=state, next_action=message)
@@ -408,8 +399,8 @@ class Application:
             state = GameState.SPECTATING
         else:
             state = self._game_state_recognizer.recognize_image_state(image)
-            if state == GameState.JOINING:
-                self._collector.collect_map_name(image)
+            # if state == GameState.JOINING:
+            #     self._collector.collect_map_name(image)
 
         if self._stop_event.is_set():
             return
@@ -484,8 +475,8 @@ class Application:
                 state = GameState.SPECTATING
             else:
                 state = self._game_state_recognizer.recognize_image_state(image)
-                if state == GameState.JOINING:
-                    self._collector.collect_map_name(image)
+                # if state == GameState.JOINING:
+                #     self._collector.collect_map_name(image)
 
             if self._stop_event.is_set():
                 break

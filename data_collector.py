@@ -56,6 +56,9 @@ class GameDataCollector:
         self.last_api_success: bool = False
         self._current_matched_api_data: dict | None = None
 
+        # === 新增：是否允许按 ESC 获取地图的开关 ===
+        self.is_map_fetch_allowed: bool = True
+
     def _is_test_mode(self) -> bool:
         if hasattr(config, "RunMode"):
             return getattr(config, "RUN_MODE", None) in (config.RunMode.SINGLE_IMAGE, config.RunMode.FOLDER)
@@ -286,6 +289,13 @@ class GameDataCollector:
 
     def get_current_map_info(self) -> dict[str, str | None]:
         return {"map_name_en": self.current_map_name_en, "map_name_cn": self.current_map_name_cn}
+
+    def clear_map_cache(self) -> None:
+        """清空当前的地图缓存"""
+        self.current_map_name_en = None
+        self.current_map_name_cn = None
+        log.info("[数据收集] 地图缓存已清除，等待下一次获取。")
+
 
     # ========================================================
     # 玩家数据接口
