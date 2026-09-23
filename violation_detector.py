@@ -40,7 +40,7 @@ class ViolationDetector:
         self._cached_team_scores: tuple[int, int] | None = None
         self._last_team_scores_time = 0.0
 
-        # === 新增：标记是否已经进入“对局中”状态 (分数 >= 50) ===
+        # === 标记是否已经进入“对局中”状态 (分数 >= 50) ===
         self._round_in_progress = False
 
     def detect(self, screenshot: Any) -> list[ViolationCandidate]:
@@ -57,21 +57,20 @@ class ViolationDetector:
         )
         self.last_player.full_screenshot = screenshot.copy()
 
-        # 获取地图名称
+        # 获取当前缓存的地图名称
         en_map = self._collector.get_current_map_name_en()
         cn_map = self._collector.get_current_map_name_cn() or en_map
 
         # =========================================================
-        # 新版地图获取与重置逻辑：
-        # 当任意一方分数 < 50 时，视为“对局初期”，允许按 ESC 获取地图。
-        # 当双方分数均 >= 50 时，视为“对局中”，禁止再按 ESC，并打上进度标记。
-        # 如果带着“对局中”的标记再次检测到分数 < 50，说明换图了，触发重置。
+        # 修复后的地图获取与重置逻辑：
+        # 1. 换图检测：利用分数跌回 <50 作为“新开局”的唯一判定标准，用来清空旧图缓存。
+        # 2. 获取权限：只要当前不知道地图（不论是刚进服、换图清空了、还是之前识别失败），
+        #    都允许去按 ESC 拿地图 (application.py里有30秒冷却兜底)。
         # =========================================================
         scores = self._get_cached_team_scores(screenshot)
         if scores and scores[0] is not None and scores[1] is not None:
             min_score = min(scores[0], scores[1])
             if min_score < 50:
-                self._collector.is_map_fetch_allowed = True
                 # 只有从 >=50 的状态跌回 <50，才判定为新对局开始
                 if self._round_in_progress:
                     log.info("[地图状态] 识别到任意一方分数小于50，判定为新对局开始！重置地图缓存。")
@@ -80,9 +79,14 @@ class ViolationDetector:
                     en_map = None
                     cn_map = None
             else:
-                # 双方分数都 >= 50，进入深度对局，关闭 ESC 获取权限，锁定状态
-                self._collector.is_map_fetch_allowed = False
+                # 双方分数都 >= 50，进入深度对局，打上进度标记
                 self._round_in_progress = True
+
+        # 【核心修改】：只要不知道地图，就允许去获取（无视分数）
+        if not en_map:
+            self._collector.is_map_fetch_allowed = True
+        else:
+            self._collector.is_map_fetch_allowed = False
 
         self._current_en_map = en_map
         self.last_server = ServerSnapshot(map_name=cn_map)
@@ -283,7 +287,7 @@ class ViolationDetector:
                             violation_found = True
                             break
 
-        # === 新增：高星载具限制判定 ===
+        # === 高星载具限制判定 ===
         if not violation_found:
             vehicle_limit = getattr(config, "VEHICLES_STAR_LIMIT", 0)
             if vehicle_limit > 0:
@@ -322,7 +326,7 @@ class ViolationDetector:
                                     violation_found = True
         # === 高星载具限制判定结束 ===
 
-        # === 新增：劣势单人载具判定 ===
+        # === 劣势单人载具判定 ===
         if not violation_found:
             sp_score_limit = getattr(config, "SINGLE_PLAYER_VEHICLES_SCORE_LIMIT", 0)
             if sp_score_limit > 0:
