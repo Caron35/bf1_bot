@@ -12,6 +12,7 @@ class RunMode(IntEnum):
     NORMAL = 0
     SINGLE_IMAGE = 1
     FOLDER = 2
+    COLLECT_MAP_DATA = 3  # <--- 新增：地图数据收集模式
 
 # ============================================================
 # 高频修改配置
@@ -20,21 +21,30 @@ class RunMode(IntEnum):
 # 0 = 正常运行模式
 # 1 = 单图测试模式
 # 2 = 文件夹图片测试模式
-RUN_MODE: int = 0
+# 3 = 地图数据收集模式 (1P视角持续截图保存)
+RUN_MODE: int = 3
+# ============================================================
+
+# ============================================================
+# 地图数据收集模式配置 (Mode 3 专用)
+# ============================================================
+MAP_DATA_DIR = Path(r"D:\Python\bf1_bot\sample\map_data")
+MAP_DATA_MAX_IMAGES = 1000
+
 # ============================================================
 # 测试与调试模式配置
 # ============================================================
 # 测试模式下，是否跳过游戏画面状态的识别（直接假定为可检测状态）。
-# 如果只想专门测试违规数据收集和规则判定，建议设为 True，能大幅节省状态检测的算力。
 DEBUG_SKIP_STATE_CHECK = True
 
 if RUN_MODE not in {
     RunMode.NORMAL,
     RunMode.SINGLE_IMAGE,
     RunMode.FOLDER,
+    RunMode.COLLECT_MAP_DATA,
 }:
     raise ValueError(
-        f"RUN_MODE 配置无效：{RUN_MODE!r}，只能使用 0、1 或 2"
+        f"RUN_MODE 配置无效：{RUN_MODE!r}，只能使用 0、1、2 或 3"
     )
 
 

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import queue
 import time
 from datetime import datetime
+from pathlib import Path
 
 import numpy as np
 
@@ -20,7 +22,7 @@ from file_service import (
     SignalFileService,
 )
 from game_controller import GameController
-from image_utils import read_image
+from image_utils import read_image, write_image
 from models import (
     GameState,
     PlayerSnapshot,
@@ -112,7 +114,7 @@ class Application:
             observation_callback=self._on_state_observed,
         )
 
-        # 【新增】：游戏内获取地图冷却时间，防止频繁按ESC
+        # 游戏内获取地图冷却时间，防止频繁按ESC
         self._last_map_retry_time = 0.0
 
     def _update_status(self, **kwargs) -> None:
@@ -155,11 +157,138 @@ class Application:
         if run_mode == config.RunMode.FOLDER:
             self._run_folder()
             return
+        if run_mode == config.RunMode.COLLECT_MAP_DATA:
+            self._run_map_collection()
+            return
 
         self._run_normal()
 
     # =========================================================================
-    # 异步分析线程 (消费者)
+    # 地图收集模式专用循环
+    # =========================================================================
+    def _run_map_collection(self) -> None:
+        """专门用于在 1P 视角下挂机切人并疯狂截小地图的模式"""
+        log.info("🗺️ 地图数据收集模式启动，等待开关文件：%s", config.SIGNAL_FILE)
+
+        # 准备输出目录
+        map_data_dir = getattr(config, "MAP_DATA_DIR", Path(r"D:\Python\bf1_bot\sample\map_data"))
+        map_data_dir.mkdir(parents=True, exist_ok=True)
+        json_path = map_data_dir / "progress.json"
+        max_images = getattr(config, "MAP_DATA_MAX_IMAGES", 1000)
+
+        def load_progress() -> dict:
+            if not json_path.exists(): return {}
+            try:
+                with open(json_path, 'r', encoding='utf-8') as f:
+                    return json.load(f)
+            except:
+                return {}
+
+        def save_progress(data: dict):
+            try:
+                with open(json_path, 'w', encoding='utf-8') as f:
+                    json.dump(data, f, ensure_ascii=False, indent=4)
+            except Exception as e:
+                log.error("保存进度JSON失败: %s", e)
+
+        last_state_check = 0.0
+        last_known_state = GameState.UNKNOWN
+
+        while not self._stop_event.is_set():
+            if not self._signal_file.is_enabled():
+                self._reset_scan_status()
+                self._update_status(next_action="等待开关文件")
+                self._stop_event.wait(1.0)
+                continue
+
+            now = time.monotonic()
+            should_check_state = (now - last_state_check >= config.STATE_RECHECK_SECONDS)
+
+            if should_check_state:
+                self._update_status(next_action="正在确认游戏状态")
+                # 因为在 state_machine 里做了处理，这里会试图达到 SPECTATING_BUT_1P
+                state = self._state_machine.ensure_spectating()
+                last_known_state = state
+                last_state_check = time.monotonic()
+                self._update_status(game_state=state)
+
+                # 只有成功达到 1P 视角，才进行后续步骤
+                if state != GameState.SPECTATING_BUT_1P:
+                    self._update_status(next_action=f"等待进入1P视角，当前：{state.value}")
+                    self._stop_event.wait(config.SCAN_INTERVAL_SECONDS)
+                    continue
+            else:
+                self._update_status(game_state=last_known_state)
+
+            if last_known_state != GameState.SPECTATING_BUT_1P:
+                self._stop_event.wait(config.SCAN_INTERVAL_SECONDS)
+                continue
+
+            # ===============================================
+            # 1. 保证当前地图已知 (与普通模式同样的 ESC 获取法)
+            # ===============================================
+            if self._collector.get_current_map_name_en() is None:
+                current_time = time.monotonic()
+                if current_time - self._last_map_retry_time > 30.0:
+                    self._last_map_retry_time = current_time
+                    self._update_status(next_action="地图未知，正在按 ESC 尝试获取地图...")
+
+                    if self._controller.press_key("esc"):
+                        self._stop_event.wait(1.5)
+                        menu_screenshot = self._game_state_recognizer.capture_image()
+                        if menu_screenshot is not None:
+                            self._collector.collect_ingame_map_name(menu_screenshot)
+                        self._controller.press_key("esc")
+                        self._stop_event.wait(1.0)
+
+            # 获取地图名称
+            en_map = self._collector.get_current_map_name_en()
+            if not en_map:
+                self._update_status(next_action="无法获取地图名称，等待下一次重试...")
+                self._stop_event.wait(config.SCAN_INTERVAL_SECONDS)
+                continue
+
+            cn_map = self._collector.get_current_map_name_cn() or en_map
+            self._update_status(map_name=cn_map)
+
+            # ===============================================
+            # 2. 判断限额，执行截图存储
+            # ===============================================
+            progress = load_progress()
+            if cn_map not in progress:
+                progress[cn_map] = {"count": 0, "completed": False}
+
+            if progress[cn_map]["count"] >= max_images:
+                self._update_status(next_action=f"[{cn_map}] 额度已满，正在疯狂切人中")
+                progress[cn_map]["completed"] = True
+                save_progress(progress)
+            else:
+                screenshot = self._game_state_recognizer.capture_image()
+                if screenshot is not None:
+                    map_folder = map_data_dir / cn_map
+                    map_folder.mkdir(exist_ok=True)
+                    img_name = f"{int(time.time() * 1000)}.png"
+
+                    write_image(map_folder / img_name, screenshot)
+                    progress[cn_map]["count"] += 1
+                    if progress[cn_map]["count"] >= max_images:
+                        progress[cn_map]["completed"] = True
+                    save_progress(progress)
+
+                    self._update_status(
+                        next_action=f"💾 已保存 [{cn_map}] 第 {progress[cn_map]['count']}/{max_images} 张")
+                else:
+                    self._update_status(next_action="截图失败")
+
+            # 不论是否截图成功、是否满额，都切下一个玩家刷新视角
+            switched = self._controller.select_next_player()
+            if not switched:
+                log.warning("切换下一名观战玩家失败。")
+
+            self._stop_event.wait(config.SCAN_INTERVAL_SECONDS)
+
+    # =========================================================================
+    # 异步分析线程 (消费者) - 普通模式使用
     # =========================================================================
     def _analyze_loop(self) -> None:
         """后台专职线程：依次从队列取出截图进行深度 OCR 和违规判断"""
@@ -212,7 +341,7 @@ class Application:
         log.info("后台 OCR 分析线程已退出。")
 
     # =========================================================================
-    # 主线程截图循环 (生产者)
+    # 主线程截图循环 (生产者) - 普通模式使用
     # =========================================================================
     def _run_normal(self) -> None:
         """正常运行模式：只负责截图和切人。"""
@@ -261,28 +390,22 @@ class Application:
                 continue
 
             # ===============================================
-            # 【新增】：如果已在观战状态，但地图仍为未知，则按 ESC 呼出菜单重新识别
+            # 如果已在观战状态，但地图仍为未知，则按 ESC 呼出菜单重新识别
             # ===============================================
-            if self._collector.get_current_map_name_en() is None and getattr(self._collector, "is_map_fetch_allowed", True):
+            if self._collector.get_current_map_name_en() is None and getattr(self._collector, "is_map_fetch_allowed",
+                                                                             True):
                 current_time = time.monotonic()
-                # 30秒内不重复按 ESC，防止识别一直失败导致鬼畜操作
                 if current_time - self._last_map_retry_time > 30.0:
                     self._last_map_retry_time = current_time
                     self._update_status(next_action="地图未知，正在按 ESC 尝试获取地图...")
                     log.info("当前观战地图未知，启动游戏内地图识别补救流程...")
 
                     if self._controller.press_key("esc"):
-                        # 等待菜单动画展开
                         self._stop_event.wait(1.5)
-
-                        # 截取此时包含了地图名称的画面
                         menu_screenshot = self._game_state_recognizer.capture_image()
                         if menu_screenshot is not None:
                             self._collector.collect_ingame_map_name(menu_screenshot)
-
-                        # 再次按 ESC 关闭菜单
                         self._controller.press_key("esc")
-                        # 等待菜单动画收起
                         self._stop_event.wait(1.0)
 
                         if self._collector.get_current_map_name_en() is not None:
@@ -305,16 +428,13 @@ class Application:
             screenshot = self._game_state_recognizer.capture_image()
 
             if screenshot is not None:
-                # 放入队列交由后台分析
                 self._image_queue.put(screenshot)
                 self._update_status(next_action=f"截图已加入队列 (当前 {self._image_queue.qsize()}/5)，正在切人")
 
-                # 直接切人，无需等待分析完毕
                 switched = self._controller.select_next_player()
                 if not switched:
                     log.warning("切换下一名观战玩家失败。")
 
-                # 截图切人的冷却时间 (不会被 OCR 时长阻塞)
                 self._stop_event.wait(config.SCAN_INTERVAL_SECONDS)
             else:
                 self._update_status(next_action="当前截图获取失败")
@@ -324,10 +444,6 @@ class Application:
         if state != GameState.JOINING:
             return
 
-        # ===============================================
-        # 【修改】：不再在加载界面执行 collect_map_name()，
-        # 仅更新状态显示，把地图识别任务留给战局内的 ESC 逻辑。
-        # ===============================================
         self._update_status(
             map_name="等待入局后获取...",
             next_action="正在进入服务器，将等待部署完毕后获取地图"
@@ -370,140 +486,59 @@ class Application:
         self._status.has_violation = True
         self._status.violation_type = candidate.rule_code
         self._status.violation_message = candidate.message
-
         log.warning("检测到违规：类型=%s，说明=%s", candidate.rule_code, candidate.message)
 
     def _run_single_image(self) -> None:
-        if self._stop_event.is_set():
-            return
+        if self._stop_event.is_set(): return
 
         image_path = config.DEBUG_TARGET_PATH
         self._update_status(next_action=f"正在读取调试图片：{image_path}")
-        log.debug("开始单图状态调试：image=%s", image_path)
-
-        if not image_path.is_file():
-            message = f"调试图片不存在：{image_path}"
-            log.error(message)
-            self._update_status(game_state=GameState.UNKNOWN, next_action=message)
-            return
+        if not image_path.is_file(): return
 
         image = read_image(image_path)
-        if image is None:
-            message = f"无法读取调试图片：{image_path}"
-            log.error(message)
-            self._update_status(game_state=GameState.UNKNOWN, next_action=message)
-            return
+        if image is None: return
 
         if getattr(config, "DEBUG_SKIP_STATE_CHECK", False):
-            log.debug("已开启 DEBUG_SKIP_STATE_CHECK，跳过状态机验证，直接进入违规检测...")
             state = GameState.SPECTATING
         else:
             state = self._game_state_recognizer.recognize_image_state(image)
-            # if state == GameState.JOINING:
-            #     self._collector.collect_map_name(image)
-
-        if self._stop_event.is_set():
-            return
 
         candidates = self._detector.detect(image)
-        if self._stop_event.is_set():
-            return
 
         with self._status_lock:
             if self._detector.last_player and self._detector.last_server:
                 self._update_collected_data_unsafe(self._detector.last_player, self._detector.last_server)
             self._update_violation_status_unsafe(candidates)
             self._status.game_state = state
-
-            if getattr(config, "DEBUG_SKIP_STATE_CHECK", False):
-                self._status.data_values["图片状态"] = "已跳过状态识别"
-            else:
-                self._status.data_values["图片状态"] = state.value
-
             self._status.next_action = "单图测试完成，不执行任何操作"
             self._status.updated_at = datetime.now()
             self._overlay.update(self._status)
 
-        log.info("单图测试完成。")
-
     def _run_folder(self) -> None:
-        if self._stop_event.is_set():
-            return
-
+        if self._stop_event.is_set(): return
         debug_target = config.DEBUG_TARGET_PATH
+        folder = debug_target.parent if debug_target.is_file() else debug_target
+        if not folder.is_dir(): return
 
-        if debug_target.is_file():
-            folder = debug_target.parent
-            log.info("DEBUG_TARGET_PATH 是文件，文件夹测试将自动使用其所在目录：%s", folder)
-        elif debug_target.is_dir():
-            folder = debug_target
-        else:
-            message = f"调试目标不存在，既不是文件也不是目录：{debug_target}"
-            log.error(message)
-            self._update_status(game_state=GameState.UNKNOWN, next_action=message)
-            return
-
-        image_paths: list = []
-        for pattern in ("*.png", "*.jpg", "*.jpeg", "*.bmp"):
-            image_paths.extend(folder.glob(pattern))
-
-        image_paths = sorted(image_paths)
-        total = len(image_paths)
-
-        log.debug("批量状态调试开始：folder=%s，图片数量=%d", folder, total)
-
-        if not image_paths:
-            message = f"调试目录中没有找到图片：{folder}"
-            log.warning(message)
-            self._update_status(game_state=GameState.UNKNOWN, next_action=message)
-            return
-
+        image_paths = sorted([p for ext in ("*.png", "*.jpg", "*.jpeg", "*.bmp") for p in folder.glob(ext)])
         skip_state_check = getattr(config, "DEBUG_SKIP_STATE_CHECK", False)
-        if skip_state_check:
-            log.debug("已开启 DEBUG_SKIP_STATE_CHECK，将跳过文件夹内所有图片的状态机验证...")
 
         for index, image_path in enumerate(image_paths, start=1):
-            if self._stop_event.is_set():
-                break
-
-            self._update_status(next_action=f"正在处理第 {index}/{total} 张图片")
+            if self._stop_event.is_set(): break
+            self._update_status(next_action=f"正在处理第 {index}/{len(image_paths)} 张图片")
             image = read_image(image_path)
-            if image is None:
-                continue
+            if image is None: continue
 
-            if skip_state_check:
-                state = GameState.SPECTATING
-            else:
-                state = self._game_state_recognizer.recognize_image_state(image)
-                # if state == GameState.JOINING:
-                #     self._collector.collect_map_name(image)
-
-            if self._stop_event.is_set():
-                break
-
+            state = GameState.SPECTATING if skip_state_check else self._game_state_recognizer.recognize_image_state(
+                image)
             candidates = self._detector.detect(image)
-            if self._stop_event.is_set():
-                break
 
             with self._status_lock:
                 if self._detector.last_player and self._detector.last_server:
                     self._update_collected_data_unsafe(self._detector.last_player, self._detector.last_server)
                 self._update_violation_status_unsafe(candidates)
-
                 self._status.game_state = state
                 self._status.data_values["当前图片"] = image_path.name
-                if skip_state_check:
-                    self._status.data_values["图片状态"] = "已跳过状态识别"
-                else:
-                    self._status.data_values["图片状态"] = state.value
-
                 self._status.next_action = "图片识别与检测完成"
                 self._status.updated_at = datetime.now()
                 self._overlay.update(self._status)
-
-        if self._stop_event.is_set():
-            return
-
-        self._update_status(next_action="文件夹批量状态识别与测试完成")
-        log.debug("批量状态调试完成：folder=%s，图片数量=%d", folder, total)
-

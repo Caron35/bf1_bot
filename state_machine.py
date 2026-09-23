@@ -493,7 +493,7 @@ STATE_RULES: dict[GameState, StateRule] = {
         box=SCREEN_REGIONS["SPECTATING"],
         keywords=STATE_KEYWORDS["SPECTATING"],
         action="none",
-        description="已经进入观战状态",
+        description="已经进入观战状态 (默认ORBIT视角)",
     ),
 
     GameState.SPECTATING_BUT_1P: StateRule(
@@ -507,7 +507,7 @@ STATE_RULES: dict[GameState, StateRule] = {
             ],
             "delay": 1.0,
         },
-        description="切换观战视角",
+        description="已进入1P观战状态 (默认切出)",
     ),
 
     GameState.UNKNOWN: StateRule(
@@ -748,164 +748,56 @@ class GameStateRecognizer:
             previous_image: np.ndarray,
             current_image: np.ndarray,
     ) -> float:
-        """计算两张图片的像素相似度。
+        """计算两张图片的像素相似度。"""
+        if previous_image is None or current_image is None: return 0.0
+        if not isinstance(previous_image, np.ndarray) or not isinstance(current_image, np.ndarray): return 0.0
+        if previous_image.size == 0 or current_image.size == 0: return 0.0
 
-        返回值范围为 0.0 到 1.0。
-
-        计算方式：
-
-            similarity =
-                1 - 平均像素差 / 255
-
-        例如：
-
-            0.97 表示相似度为 97%。
-        """
-
-        if previous_image is None:
-            return 0.0
-
-        if current_image is None:
-            return 0.0
-
-        if (
-                not isinstance(previous_image, np.ndarray)
-                or not isinstance(current_image, np.ndarray)
-        ):
-            return 0.0
-
-        if (
-                previous_image.size == 0
-                or current_image.size == 0
-        ):
-            return 0.0
-
-        # 两次截图尺寸正常情况下应该一致。
-        # 如果尺寸不同，统一缩放到当前截图大小。
         if previous_image.shape != current_image.shape:
-            current_height, current_width = (
-                current_image.shape[:2]
-            )
+            current_height, current_width = current_image.shape[:2]
+            previous_image = cv2.resize(previous_image, (current_width, current_height), interpolation=cv2.INTER_AREA)
 
-            previous_image = cv2.resize(
-                previous_image,
-                (current_width, current_height),
-                interpolation=cv2.INTER_AREA,
-            )
+        previous_gray = cv2.cvtColor(previous_image, cv2.COLOR_BGR2GRAY) if previous_image.ndim == 3 else previous_image
+        current_gray = cv2.cvtColor(current_image, cv2.COLOR_BGR2GRAY) if current_image.ndim == 3 else current_image
 
-        if previous_image.ndim == 3:
-            previous_gray = cv2.cvtColor(
-                previous_image,
-                cv2.COLOR_BGR2GRAY,
-            )
-        else:
-            previous_gray = previous_image
+        previous_gray = previous_gray.astype(np.float32)
+        current_gray = current_gray.astype(np.float32)
 
-        if current_image.ndim == 3:
-            current_gray = cv2.cvtColor(
-                current_image,
-                cv2.COLOR_BGR2GRAY,
-            )
-        else:
-            current_gray = current_image
+        difference = cv2.absdiff(previous_gray, current_gray)
+        mean_difference = float(np.mean(difference))
+        similarity = 1.0 - (mean_difference / 255.0)
 
-        previous_gray = previous_gray.astype(
-            np.float32
-        )
-        current_gray = current_gray.astype(
-            np.float32
-        )
-
-        difference = cv2.absdiff(
-            previous_gray,
-            current_gray,
-        )
-
-        mean_difference = float(
-            np.mean(difference)
-        )
-
-        similarity = 1.0 - (
-                mean_difference / 255.0
-        )
-
-        return max(
-            0.0,
-            min(1.0, similarity),
-        )
+        return max(0.0, min(1.0, similarity))
 
     def _recognize_screenshot(
             self,
             screenshot: np.ndarray,
             image_test_mode: bool = False,
     ) -> GameState:
-        """根据截图执行状态识别。
-
-        image_test_mode=True 时，只执行可以基于图片完成的检测，
-        不执行窗口缺失和前台窗口检测。
-        """
+        """根据截图执行状态识别。"""
 
         states = sorted(
-            (
-                state
-                for state in STATE_RULES
-                if state != GameState.UNKNOWN
-            ),
-            key=lambda state: (
-                STATE_RULES[state].priority
-            ),
+            (state for state in STATE_RULES if state != GameState.UNKNOWN),
+            key=lambda state: (STATE_RULES[state].priority),
             reverse=True,
         )
 
         for state in states:
             rule = STATE_RULES[state]
-
-            # 图片调试模式没有真实窗口环境，
-            # 因此跳过只能依赖真实游戏窗口的检测。
-            if image_test_mode and rule.check_type in {
-                "window_missing",
-                "focus_lost",
-            }:
-                log.debug(
-                    "图片模式跳过非图片检测：state=%s，"
-                    "check_type=%s",
-                    state.value,
-                    rule.check_type,
-                )
+            if image_test_mode and rule.check_type in {"window_missing", "focus_lost"}:
                 continue
 
             try:
-                matched = self._check_rule(
-                    state=state,
-                    rule=rule,
-                    screenshot=screenshot,
-                )
-
+                matched = self._check_rule(state=state, rule=rule, screenshot=screenshot)
             except Exception as error:
-                log.exception(
-                    "状态检测失败：state=%s，错误：%s",
-                    state.value,
-                    error,
-                )
+                log.exception("状态检测失败：state=%s，错误：%s", state.value, error)
                 matched = False
 
             if matched:
                 self.last_state = state
-
-                log.debug(
-                    "识别到状态：state=%s，说明=%s，"
-                    "当前地图=%s",
-                    state.value,
-                    rule.description,
-                    "未识别",
-                )
-
                 return state
 
         self.last_state = GameState.UNKNOWN
-
-        log.debug("未识别到明确游戏状态。")
-
         return self.last_state
 
     def _check_rule(
@@ -914,251 +806,83 @@ class GameStateRecognizer:
             rule: StateRule,
             screenshot: np.ndarray,
     ) -> bool:
-        if rule.check_type == "window_missing":
-            return not self._window_exists()
+        if rule.check_type == "window_missing": return not self._window_exists()
+        if rule.check_type == "focus_lost": return self._is_focus_lost()
+        if rule.check_type == "black_screen": return self._is_black_screen(image=screenshot, min_black_ratio=(
+        BLACK_SCREEN_CONFIG["min_black_ratio"]))
+        if rule.check_type != "ocr": return False
+        if rule.box is None or not rule.keywords: return False
 
-        if rule.check_type == "focus_lost":
-            return self._is_focus_lost()
-
-        if rule.check_type == "black_screen":
-            return self._is_black_screen(
-                image=screenshot,
-                min_black_ratio=(
-                    BLACK_SCREEN_CONFIG[
-                        "min_black_ratio"
-                    ]
-                ),
-            )
-
-        if rule.check_type != "ocr":
-            return False
-
-        if rule.box is None:
-            return False
-
-        if not rule.keywords:
-            return False
-
-        region = self._crop(
-            screenshot,
-            rule.box,
-        )
-
+        region = self._crop(screenshot, rule.box)
         text = self._ocr.recognize(region)
         normalized_text = self._normalize_text(text)
 
-        log.debug(
-            "OCR 状态检测：state=%s，text=%r，box=%s",
-            state.value,
-            text,
-            rule.box,
-        )
-
         for keyword in rule.keywords:
-            normalized_keyword = (
-                self._normalize_text(keyword)
-            )
-
+            normalized_keyword = self._normalize_text(keyword)
             if normalized_keyword in normalized_text:
-                log.debug(
-                    "命中关键词：state=%s，keyword=%s",
-                    state.value,
-                    keyword,
-                )
-
                 return True
 
         return False
 
     @staticmethod
-    def _normalize_text(
-            text: str,
-    ) -> str:
-        return "".join(
-            str(text).upper().split()
-        )
+    def _normalize_text(text: str) -> str:
+        return "".join(str(text).upper().split())
 
     @staticmethod
-    def _crop(
-            image: np.ndarray,
-            box: tuple[int, int, int, int],
-    ) -> np.ndarray:
+    def _crop(image: np.ndarray, box: tuple[int, int, int, int]) -> np.ndarray:
         left, top, right, bottom = box
-
-        if image is None or image.size == 0:
-            raise ValueError("截图为空")
-
-        if right <= left or bottom <= top:
-            raise ValueError(
-                f"无效坐标区域：{box}"
-            )
-
         height, width = image.shape[:2]
-
         left = max(0, min(left, width))
         right = max(0, min(right, width))
         top = max(0, min(top, height))
         bottom = max(0, min(bottom, height))
-
-        if right <= left or bottom <= top:
-            raise ValueError(
-                f"裁剪区域为空：{box}"
-            )
-
         return image[top:bottom, left:right].copy()
 
     @staticmethod
-    def _is_black_screen(
-            image: np.ndarray,
-            min_black_ratio: float = 0.80,
-    ) -> bool:
-        """判断画面是否为黑屏。
-
-        只有三个通道全部等于 0 的像素，
-        才会被判定为纯黑像素。
-
-        当纯黑像素占整张截图的比例达到
-        min_black_ratio 时，判断为黑屏。
-        """
-
-        if image is None or image.size == 0:
-            return False
-
-        if not 0.0 <= min_black_ratio <= 1.0:
-            raise ValueError(
-                "min_black_ratio 必须在 0.0 到 1.0 之间"
-            )
-
+    def _is_black_screen(image: np.ndarray, min_black_ratio: float = 0.80) -> bool:
+        if image is None or image.size == 0: return False
         if image.ndim == 3:
-            # 彩色图像格式：
-            # height x width x channels
-            #
-            # 对 BGR 图像来说，只有 B=0、G=0、R=0
-            # 时才是纯黑色。
-            pure_black_mask = np.all(
-                image == 0,
-                axis=2,
-            )
-
+            pure_black_mask = np.all(image == 0, axis=2)
         elif image.ndim == 2:
-            # 灰度图像格式：
-            # height x width
             pure_black_mask = image == 0
-
         else:
-            log.warning(
-                "不支持的截图维度：%s",
-                image.ndim,
-            )
-
             return False
-
-        pure_black_ratio = float(
-            np.mean(pure_black_mask)
-        )
-
-        log.debug(
-            "纯黑像素比例：%.2f%%，"
-            "黑屏判断阈值：%.2f%%",
-            pure_black_ratio * 100,
-            min_black_ratio * 100,
-        )
-
+        pure_black_ratio = float(np.mean(pure_black_mask))
         return pure_black_ratio >= min_black_ratio
 
     @staticmethod
     def _is_game_process_running() -> bool:
-        process_name = str(
-            config.GAME_PROCESS_NAME
-        ).lower()
-
-        for process in psutil.process_iter(
-                ["name"]
-        ):
+        process_name = str(config.GAME_PROCESS_NAME).lower()
+        for process in psutil.process_iter(["name"]):
             try:
                 name = process.info.get("name")
-
-                if (
-                        name
-                        and name.lower() == process_name
-                ):
-                    return True
-
-            except (
-                    psutil.NoSuchProcess,
-                    psutil.AccessDenied,
-            ):
+                if name and name.lower() == process_name: return True
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
-
         return False
 
     @staticmethod
     def _window_exists() -> bool:
         try:
             import win32gui
-
-            window_title = getattr(
-                config,
-                "GAME_WINDOW_TITLE",
-                "Battlefield™ 1",
-            )
-
-            hwnd = win32gui.FindWindow(
-                None,
-                window_title,
-            )
-
-            return bool(hwnd)
-
+            window_title = getattr(config, "GAME_WINDOW_TITLE", "Battlefield™ 1")
+            return bool(win32gui.FindWindow(None, window_title))
         except ImportError:
-            log.warning(
-                "未安装 pywin32，跳过窗口存在性检测。"
-            )
-
             return True
-
-        except Exception as error:
-            log.warning(
-                "检测游戏窗口失败：%s",
-                error,
-            )
-
+        except Exception:
             return True
 
     @staticmethod
     def _is_focus_lost() -> bool:
         try:
             import win32gui
-
-            window_title = getattr(
-                config,
-                "GAME_WINDOW_TITLE",
-                "Battlefield™ 1",
-            )
-
-            hwnd = win32gui.FindWindow(
-                None,
-                window_title,
-            )
-
-            if not hwnd:
-                return False
-
-            foreground_hwnd = (
-                win32gui.GetForegroundWindow()
-            )
-
-            return hwnd != foreground_hwnd
-
+            window_title = getattr(config, "GAME_WINDOW_TITLE", "Battlefield™ 1")
+            hwnd = win32gui.FindWindow(None, window_title)
+            if not hwnd: return False
+            return hwnd != win32gui.GetForegroundWindow()
         except ImportError:
             return False
-
-        except Exception as error:
-            log.warning(
-                "检测游戏前台状态失败：%s",
-                error,
-            )
-
+        except Exception:
             return False
 
 
@@ -1191,820 +915,238 @@ class SpectatorStateMachine:
         self._controller = controller
         self._stop_event = stop_event
         self._state_callback = state_callback
-        self._observation_callback = (
-            observation_callback
-        )
-        self._max_wait_seconds = (
-            max_wait_seconds
-            if max_wait_seconds is not None
-            else getattr(
-                config,
-                "SPECTATOR_MAX_WAIT_SECONDS",
-                300.0,
-            )
-        )
+        self._observation_callback = observation_callback
 
-        self._poll_seconds = (
-            poll_seconds
-            if poll_seconds is not None
-            else getattr(
-                config,
-                "SPECTATOR_POLL_SECONDS",
-                1.0,
-            )
-        )
-
-        self._max_recoveries = (
-            max_recoveries
-            if max_recoveries is not None
-            else getattr(
-                config,
-                "SPECTATOR_MAX_RECOVERIES",
-                100,
-            )
-        )
+        self._max_wait_seconds = max_wait_seconds if max_wait_seconds is not None else getattr(config,
+                                                                                               "SPECTATOR_MAX_WAIT_SECONDS",
+                                                                                               300.0)
+        self._poll_seconds = poll_seconds if poll_seconds is not None else getattr(config, "SPECTATOR_POLL_SECONDS",
+                                                                                   1.0)
+        self._max_recoveries = max_recoveries if max_recoveries is not None else getattr(config,
+                                                                                         "SPECTATOR_MAX_RECOVERIES",
+                                                                                         100)
 
         self._game_launch_cooldown_until = 0.0
-
-        # 冷却控制与持续时间控制
         self._last_unknown_screenshot_at = 0.0
         self._unknown_state_started_at = 0.0
-
         self.current_state = GameState.UNKNOWN
         self._unknown_screenshot_index = 0
 
-    def _publish_state(
-            self,
-            state: GameState,
-            message: str,
-    ) -> None:
-        """将状态机状态同步到悬浮窗。"""
+    def _publish_state(self, state: GameState, message: str) -> None:
+        if self._state_callback:
+            try:
+                self._state_callback(state, message)
+            except Exception as error:
+                log.exception("刷新状态显示失败：%s", error)
 
-        if self._state_callback is None:
-            return
-
-        try:
-            self._state_callback(
-                state,
-                message,
-            )
-
-        except Exception as error:
-            log.exception(
-                "刷新状态显示失败：%s",
-                error,
-            )
-
-    def _publish_observation(
-            self,
-            state: GameState,
-    ) -> None:
-        """将当前识别状态和对应截图通知 main。"""
-
-        if self._observation_callback is None:
-            return
-
-        screenshot = self._recognizer.last_screenshot
-
-        try:
-            self._observation_callback(
-                state,
-                screenshot,
-            )
-
-        except Exception as error:
-            log.exception(
-                "发布状态观察事件失败：%s",
-                error,
-            )
+    def _publish_observation(self, state: GameState) -> None:
+        if self._observation_callback:
+            try:
+                self._observation_callback(state, self._recognizer.last_screenshot)
+            except Exception as error:
+                log.exception("发布状态观察事件失败：%s", error)
 
     def ensure_spectating(self) -> GameState:
         """持续执行状态转换，直到进入观战或失败。"""
-
         started_at = time.monotonic()
         recovery_count = 0
         last_state = GameState.UNKNOWN
 
+        # 动态读取当前是否处于地图收集模式
+        run_mode = config.RunMode(getattr(config, "RUN_MODE", 0))
+
         while True:
             now = time.monotonic()
-            elapsed = now - started_at
-
-            if elapsed >= self._max_wait_seconds:
-                self._publish_state(
-                    last_state,
-                    f"进入观战超时：{last_state.value}",
-                )
-
-                log.error(
-                    "进入观战超时：最后状态=%s，恢复次数=%d",
-                    last_state.value,
-                    recovery_count,
-                )
-
+            if now - started_at >= self._max_wait_seconds:
+                self._publish_state(last_state, f"进入观战超时：{last_state.value}")
                 return last_state
 
             state = self._recognizer.recognize()
-
             self.current_state = state
             last_state = state
 
-            # 状态机只发布识别结果，不负责采集地图。
-            # main.py 收到 JOINING 事件后，
-            # 再调用 GameDataCollector.collect_map_name().
             self._publish_observation(state)
+            log.info("当前游戏状态：%s", state.value)
 
-            log.info(
-                "当前游戏状态：%s",
-                state.value,
-            )
-
-            # UNKNOWN 冷却和持续时间只针对连续 UNKNOWN 状态。
-            # 只要识别到其他状态，就重置。
             if state != GameState.UNKNOWN:
                 self._last_unknown_screenshot_at = 0.0
                 self._unknown_state_started_at = 0.0
 
-                log.debug(
-                    "检测到非 UNKNOWN 状态，"
-                    "已重置 UNKNOWN 截图冷却和等待时间。"
-                )
+            self._publish_state(state, f"当前游戏状态：{state.value}")
 
-            self._publish_state(
-                state,
-                f"当前游戏状态：{state.value}",
-            )
             if state == GameState.JOINING:
-                # 地图识别已经通过 observation_callback
-                # 交给 main.py 调度。
-                #
-                # 这里状态机只负责状态转换，
-                # 不直接读取或管理地图名称。
-                self._publish_state(
-                    state,
-                    "正在进入服务器",
-                )
-
+                self._publish_state(state, "正在进入服务器")
                 self._handle_joining_state()
-
-                # JOINING 子状态结束后，
-                # 立即进行下一次状态判定。
                 continue
+
+            # ==============================================================
+            # 核心修改：劫持不同模式下的目标状态 (ORBIT vs 1P)
+            # ==============================================================
             if state == GameState.SPECTATING:
-                self._publish_state(
-                    state,
-                    "已确认进入观战状态",
-                )
+                if run_mode == config.RunMode.COLLECT_MAP_DATA:
+                    self._publish_state(state, "当前为ORBIT视角，需要切换至1P视角")
+                    # 不要 return，让它掉落到下面去执行 rule action（会被我们动态修改）
+                else:
+                    self._publish_state(state, "已确认进入观战状态")
+                    return state
 
-                log.info("已确认进入观战状态。")
-
-                return state
+            if state == GameState.SPECTATING_BUT_1P:
+                if run_mode == config.RunMode.COLLECT_MAP_DATA:
+                    self._publish_state(state, "已确认进入1P观战状态 (地图收集模式)")
+                    return state  # 在收集模式下，这就是我们期望的目标状态，直接返回
+                # 否则普通模式下不拦截，让它掉落下去执行切出 1P 的动作
+            # ==============================================================
 
             if state == GameState.GAME_NOT_RUNNING:
                 if not self._can_start_game():
-                    remaining = (
-                            self._game_launch_cooldown_until
-                            - time.monotonic()
-                    )
-
-                    self._publish_state(
-                        state,
-                        (
-                            "游戏尚未运行，"
-                            f"启动冷却剩余 "
-                            f"{max(0.0, remaining):.1f} 秒"
-                        ),
-                    )
-
-                    log.warning(
-                        "游戏进程仍不存在，但处于启动冷却期，"
-                        "剩余 %.1f 秒，本次不重复启动。",
-                        max(0.0, remaining),
-                    )
-
                     self._sleep_poll()
-
                     continue
-
                 if recovery_count >= self._max_recoveries:
-                    self._publish_state(
-                        state,
-                        "游戏启动次数达到上限",
-                    )
-
-                    log.error(
-                        "游戏启动次数达到上限：%d",
-                        self._max_recoveries,
-                    )
-
                     return state
-
                 recovery_count += 1
-
-                self._publish_state(
-                    state,
-                    "游戏进程不存在，正在启动游戏",
-                )
-
-                log.warning(
-                    "游戏进程不存在，调用 launch_game()。"
-                )
-
-                launched = (
-                    self._start_game_if_allowed()
-                )
-
-                if not launched:
-                    self._publish_state(
-                        state,
-                        "启动游戏失败",
-                    )
-
-                    log.error(
-                        "调用 launch_game() 失败。"
-                    )
-
+                self._start_game_if_allowed()
                 self._sleep_poll()
-
                 continue
 
             if state == GameState.UNKNOWN:
-                self._publish_state(
-                    state,
-                    "状态未知，正在判断是否保存截图",
-                )
-
                 self._handle_unknown_state()
                 self._sleep_poll()
-
                 continue
 
             if recovery_count >= self._max_recoveries:
-                self._publish_state(
-                    state,
-                    "状态恢复次数达到上限",
-                )
-
-                log.error(
-                    "状态恢复次数达到上限：%d",
-                    self._max_recoveries,
-                )
-
                 return state
-
             recovery_count += 1
 
-            rule = STATE_RULES.get(
-                state,
-                StateRule(
-                    priority=0,
-                    action="none",
-                    description="无动作",
-                ),
-            )
-
-            self._publish_state(
-                state,
-                f"{state.value}：{rule.description}",
-            )
-
-            self._execute_action(
-                state,
-                rule,
-            )
-
+            rule = STATE_RULES.get(state, StateRule(priority=0, action="none", description="无动作"))
+            self._publish_state(state, f"{state.value}：{rule.description}")
+            self._execute_action(state, rule)
             self._sleep_poll()
 
     def _handle_joining_state(self) -> None:
-        """处理 JOINING 状态的加载画面。
-
-        流程：
-
-        1. 使用当前状态识别时保存的截图作为基准画面。
-        2. 截取基准画面的九宫格中心区域。
-        3. 每隔指定时间重新截图。
-        4. 比较中心区域相似度。
-        5. 相似度达到阈值，继续等待。
-        6. 相似度低于阈值，结束 JOINING 子状态。
-        7. 返回 ensure_spectating() 后重新判定状态。
-        """
-
-        previous_full_image = (
-            self._recognizer.last_screenshot
-        )
-
-        if previous_full_image is None:
-            log.warning(
-                "JOINING 状态没有当前截图，"
-                "跳过画面稳定性等待。"
-            )
-            return
-
+        """处理 JOINING 状态的加载画面。"""
+        previous_full_image = self._recognizer.last_screenshot
+        if previous_full_image is None: return
         try:
-            previous_center_image = (
-                self._recognizer
-                .crop_joining_center_region(
-                    previous_full_image
-                )
-            )
-
-        except Exception as error:
-            log.exception(
-                "截取 JOINING 初始中心区域失败：%s",
-                error,
-            )
+            previous_center_image = self._recognizer.crop_joining_center_region(previous_full_image)
+        except Exception:
             return
-
-        interval_seconds = max(
-            0.05,
-            float(
-                getattr(
-                    config,
-                    "JOINING_SCREEN_COMPARE_INTERVAL_SECONDS",
-                    0.5,
-                )
-            ),
-        )
-
-        similarity_threshold = float(
-            getattr(
-                config,
-                "JOINING_SCREEN_SIMILARITY_THRESHOLD",
-                0.97,
-            )
-        )
-
-        if not 0.0 <= similarity_threshold <= 1.0:
-            log.warning(
-                "JOINING 相似度阈值无效：%s，"
-                "将使用 0.97",
-                similarity_threshold,
-            )
-
-            similarity_threshold = 0.97
-
-        log.info(
-            "进入 JOINING 子状态："
-            "每 %.2f 秒比较一次中心区域，"
-            "相似度阈值为 %.2f",
-            interval_seconds,
-            similarity_threshold,
-        )
+        interval_seconds = max(0.05, float(getattr(config, "JOINING_SCREEN_COMPARE_INTERVAL_SECONDS", 0.5)))
+        similarity_threshold = float(getattr(config, "JOINING_SCREEN_SIMILARITY_THRESHOLD", 0.97))
 
         while True:
-            if self._stop_event is not None:
-                stopped = self._stop_event.wait(
-                    interval_seconds
-                )
-
-                if stopped:
-                    log.info(
-                        "JOINING 子状态检测到停止事件"
-                    )
-                    return
-            else:
+            if self._stop_event is not None and self._stop_event.wait(interval_seconds):
+                return
+            elif self._stop_event is None:
                 time.sleep(interval_seconds)
 
-            current_full_image = (
-                self._recognizer.capture_image()
-            )
-
-            if current_full_image is None:
-                log.warning(
-                    "JOINING 子状态无法取得新截图，"
-                    "结束等待并进行下一次状态判定。"
-                )
-                return
+            current_full_image = self._recognizer.capture_image()
+            if current_full_image is None: return
 
             try:
-                current_center_image = (
-                    self._recognizer
-                    .crop_joining_center_region(
-                        current_full_image
-                    )
-                )
-
-                similarity = (
-                    self._recognizer
-                    .calculate_image_similarity(
-                        previous_center_image,
-                        current_center_image,
-                    )
-                )
-
-            except Exception as error:
-                log.exception(
-                    "JOINING 画面比较失败：%s",
-                    error,
-                )
+                current_center_image = self._recognizer.crop_joining_center_region(current_full_image)
+                similarity = self._recognizer.calculate_image_similarity(previous_center_image, current_center_image)
+            except Exception:
                 return
 
-            log.debug(
-                "JOINING 画面比较：相似度=%.4f，"
-                "阈值=%.4f",
-                similarity,
-                similarity_threshold,
-            )
-
             if similarity >= similarity_threshold:
-                # 画面仍然基本没有变化。
-                # 更新基准截图，继续等待下一次截图。
-                previous_center_image = (
-                    current_center_image
-                )
-
+                previous_center_image = current_center_image
                 continue
-
-            log.info(
-                "JOINING 画面发生变化："
-                "相似度 %.4f 低于阈值 %.4f，"
-                "进入下一次状态判定。",
-                similarity,
-                similarity_threshold,
-            )
-
             return
 
     def _can_start_game(self) -> bool:
-        """判断当前是否允许启动游戏。"""
-
-        return (
-                time.monotonic()
-                >= self._game_launch_cooldown_until
-        )
+        return time.monotonic() >= self._game_launch_cooldown_until
 
     def _start_game_if_allowed(self) -> bool:
-        """在不违反启动冷却的情况下启动游戏。"""
-
-        if not self._can_start_game():
-            remaining = (
-                    self._game_launch_cooldown_until
-                    - time.monotonic()
-            )
-
-            log.warning(
-                "游戏启动仍处于冷却期，"
-                "剩余 %.1f 秒，跳过启动。",
-                max(0.0, remaining),
-            )
-
-            return False
-
+        if not self._can_start_game(): return False
         try:
             launched = self._controller.launch_game()
-
-        except Exception as error:
-            log.exception(
-                "启动游戏失败：%s",
-                error,
-            )
-
+        except Exception:
             return False
+        if not launched: return False
 
-        if not launched:
-            return False
-
-        cooldown_seconds = max(
-            0.0,
-            float(
-                getattr(
-                    config,
-                    "GAME_LAUNCH_COOLDOWN_SECONDS",
-                    180.0,
-                )
-            ),
-        )
-
-        self._game_launch_cooldown_until = (
-                time.monotonic()
-                + cooldown_seconds
-        )
-
-        log.warning(
-            "游戏已启动，进入 %.1f 秒启动冷却期。",
-            cooldown_seconds,
-        )
-
+        cooldown_seconds = max(0.0, float(getattr(config, "GAME_LAUNCH_COOLDOWN_SECONDS", 180.0)))
+        self._game_launch_cooldown_until = time.monotonic() + cooldown_seconds
         return True
 
     def _handle_unknown_state(self) -> None:
-        """处理 UNKNOWN 状态。持续 60 秒后才截图。"""
-
         now = time.monotonic()
+        if self._unknown_state_started_at == 0.0: self._unknown_state_started_at = now
+        wait_threshold = max(0.0, float(getattr(config, "UNKNOWN_SCREENSHOT_WAIT_SECONDS", 60.0)))
+        elapsed = now - self._unknown_state_started_at
 
-        # 记录首次进入 UNKNOWN 状态的时间
-        if self._unknown_state_started_at == 0.0:
-            self._unknown_state_started_at = now
+        if elapsed < wait_threshold: return
 
-        # 定义触发截图的持续等待时间
-        wait_threshold = max(
-            0.0,
-            float(
-                getattr(
-                    config,
-                    "UNKNOWN_SCREENSHOT_WAIT_SECONDS",
-                    60.0,
-                )
-            ),
-        )
+        cooldown_seconds = max(0.0, float(getattr(config, "UNKNOWN_SCREENSHOT_COOLDOWN_SECONDS", 60.0)))
+        if self._last_unknown_screenshot_at > 0 and (now - self._last_unknown_screenshot_at < cooldown_seconds): return
 
-        elapsed_since_unknown = now - self._unknown_state_started_at
-
-        # 还没达到 60 秒（或用户配置的时长），不截图，打印日志返回
-        if elapsed_since_unknown < wait_threshold:
-            remaining_wait = wait_threshold - elapsed_since_unknown
-            log.info(
-                "当前状态未知，已持续 %.1f 秒，"
-                "满 %.1f 秒后将保存截图 (剩余 %.1f 秒)。",
-                elapsed_since_unknown,
-                wait_threshold,
-                remaining_wait
-            )
-            return
-
-        cooldown_seconds = max(
-            0.0,
-            float(
-                getattr(
-                    config,
-                    "UNKNOWN_SCREENSHOT_COOLDOWN_SECONDS",
-                    60.0,
-                )
-            ),
-        )
-
-        # 已经满 60 秒，检查是否还在截图冷却期（影响后续的连续截图）
-        if (
-                self._last_unknown_screenshot_at > 0
-                and (
-                now
-                - self._last_unknown_screenshot_at
-                < cooldown_seconds
-        )
-        ):
-            remaining_cd = (
-                    cooldown_seconds
-                    - (
-                            now
-                            - self._last_unknown_screenshot_at
-                    )
-            )
-
-            log.warning(
-                "当前状态未知，截图处于冷却期，"
-                "剩余 %.1f 秒；继续正常检测。",
-                remaining_cd,
-            )
-
-            return
-
-        saved = self._save_unknown_screenshot()
-
-        if saved:
+        if self._save_unknown_screenshot():
             self._last_unknown_screenshot_at = now
 
-            log.warning(
-                "持续 UNKNOWN 状态达到条件，截图已保存。"
-                "下一次截图冷却 %.1f 秒，"
-                "不影响状态检测循环。",
-                cooldown_seconds,
-            )
-
-    def _execute_action(
-            self,
-            state: GameState,
-            rule: StateRule,
-    ) -> None:
-        """根据状态规则请求 GameController 执行动作。
-
-        状态机只负责决定应该执行哪个动作，
-        具体的点击、启动、重启由 GameController 完成。
-        """
-
+    def _execute_action(self, state: GameState, rule: StateRule) -> None:
+        """根据状态规则请求 GameController 执行动作。"""
         action = rule.action
-        args = rule.action_args
+        args = dict(rule.action_args)
 
-        log.info(
-            "状态机请求执行动作：state=%s，action=%s，说明=%s",
-            state.value,
-            action,
-            rule.description,
-        )
+        # 动态读取当前是否处于地图收集模式
+        run_mode = config.RunMode(getattr(config, "RUN_MODE", 0))
 
-        if action == "none":
-            return
+        # ==============================================================
+        # 核心修改：动态替换动作指令
+        # ==============================================================
+        if run_mode == config.RunMode.COLLECT_MAP_DATA:
+            if state == GameState.SPECTATING:
+                # 原本处于 ORBIT 是对的(none)，但在收集模式下需要切入 1P
+                action = "click"
+                args = {"coords": config.SCREEN_POINTS["CHANGE_SPECTATOR_VIEW"], "delay": 1.0}
+                log.info("地图数据收集模式：当前处于 ORBIT，正在点击切换至 1P 视角...")
+            elif state == GameState.SPECTATING_BUT_1P:
+                # 原本处于 1P 是错的(click)，但在收集模式下是对的(none)
+                action = "none"
+                log.info("地图数据收集模式：已处于 1P，保持视角。")
+        # ==============================================================
 
+        if action == "none": return
         if action == "wait":
-            self._wait(
-                rule.description,
-                float(args.get("duration", 1.0)),
-            )
+            self._wait(rule.description, float(args.get("duration", 1.0)))
             return
-
         if action == "click":
             coords = args.get("coords")
-
-            if (
-                    not isinstance(coords, (tuple, list))
-                    or len(coords) != 2
-            ):
-                log.error("点击坐标无效：%s", coords)
-                return
-
-            clicked = self._controller.click_position(
-                x=int(coords[0]),
-                y=int(coords[1]),
-            )
-
-            if not clicked:
-                log.error("游戏控制器点击失败：%s", coords)
-
-            self._wait(
-                "等待点击动作生效",
-                float(args.get("delay", 1.0)),
-            )
+            if isinstance(coords, (tuple, list)) and len(coords) == 2:
+                self._controller.click_position(x=int(coords[0]), y=int(coords[1]))
+            self._wait("等待点击动作生效", float(args.get("delay", 1.0)))
             return
-
         if action == "focus_window":
-            focused = self._controller.focus_game_window()
-
-            if not focused:
-                log.error("游戏窗口置前失败")
-
-            self._wait(
-                "等待游戏窗口获得焦点",
-                float(args.get("delay", 1.0)),
-            )
+            self._controller.focus_game_window()
+            self._wait("等待游戏窗口获得焦点", float(args.get("delay", 1.0)))
             return
-
         if action == "start_game":
-            launched = self._start_game_if_allowed()
-
-            if not launched:
-                log.error("游戏启动失败或处于冷却期")
-                return
-
-            self._wait(
-                "等待游戏启动",
-                float(args.get("delay", 0.0)),
-            )
+            self._start_game_if_allowed()
+            self._wait("等待游戏启动", float(args.get("delay", 0.0)))
             return
-
         if action == "restart_game":
-            if not self._can_start_game():
-                remaining = (
-                        self._game_launch_cooldown_until
-                        - time.monotonic()
-                )
-
-                log.warning(
-                    "游戏仍处于启动冷却期，"
-                    "剩余 %.1f 秒，跳过重启",
-                    max(0.0, remaining),
-                )
-                return
-
-            restarted = self._controller.restart_game()
-
-            if not restarted:
-                log.error("游戏重启失败")
-                return
-
-            cooldown_seconds = max(
-                0.0,
-                float(
-                    getattr(
-                        config,
-                        "GAME_LAUNCH_COOLDOWN_SECONDS",
-                        180.0,
-                    )
-                ),
-            )
-
-            self._game_launch_cooldown_until = (
-                    time.monotonic()
-                    + cooldown_seconds
-            )
-
+            if self._can_start_game():
+                self._controller.restart_game()
+                self._game_launch_cooldown_until = time.monotonic() + max(0.0, float(
+                    getattr(config, "GAME_LAUNCH_COOLDOWN_SECONDS", 180.0)))
             return
-
-        log.warning("未知动作：%s", action)
 
     def _save_unknown_screenshot(self) -> bool:
-        """保存 UNKNOWN 状态截图。"""
-
         image = self._recognizer.last_screenshot
-
-        if image is None:
-            log.warning(
-                "UNKNOWN 状态没有可保存的截图。"
-            )
-
-            return False
-
+        if image is None: return False
         try:
-            output_dir = Path(
-                getattr(
-                    config,
-                    "DEBUG_OUTPUT_DIR",
-                    "./debug_output",
-                )
-            )
-
-            output_dir.mkdir(
-                parents=True,
-                exist_ok=True,
-            )
-
+            output_dir = Path(getattr(config, "DEBUG_OUTPUT_DIR", "./debug_output"))
+            output_dir.mkdir(parents=True, exist_ok=True)
             self._unknown_screenshot_index += 1
-
-            timestamp = datetime.now().strftime(
-                "%Y%m%d_%H%M%S_%f"
-            )
-
-            filename = (
-                f"unknown_{timestamp}_"
-                f"{self._unknown_screenshot_index}.png"
-            )
-
-            output_path = output_dir / filename
-
-            saved = write_image(
-                output_path,
-                image,
-            )
-
-            if not saved:
-                log.error(
-                    "UNKNOWN 状态截图保存失败：%s",
-                    output_path,
-                )
-
-                return False
-
-            log.warning(
-                "UNKNOWN 状态截图已保存：%s",
-                output_path,
-            )
-
-            return True
-
-        except Exception as error:
-            log.exception(
-                "保存 UNKNOWN 状态截图失败：%s",
-                error,
-            )
-
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+            output_path = output_dir / f"unknown_{timestamp}_{self._unknown_screenshot_index}.png"
+            return write_image(output_path, image)
+        except Exception:
             return False
 
     @staticmethod
-    def _crop(
-            image: np.ndarray,
-            box: tuple[int, int, int, int],
-    ) -> np.ndarray:
-        left, top, right, bottom = box
-
-        if image is None or image.size == 0:
-            raise ValueError("截图为空")
-
-        if right <= left or bottom <= top:
-            raise ValueError(
-                f"无效坐标区域：{box}"
-            )
-
-        height, width = image.shape[:2]
-
-        left = max(0, min(left, width))
-        right = max(0, min(right, width))
-        top = max(0, min(top, height))
-        bottom = max(0, min(bottom, height))
-
-        if right <= left or bottom <= top:
-            raise ValueError(
-                f"裁剪区域为空：{box}"
-            )
-
-        return image[top:bottom, left:right].copy()
-
-    @staticmethod
-    def _wait(
-            message: str,
-            seconds: float,
-    ) -> None:
+    def _wait(message: str, seconds: float) -> None:
         seconds = max(0.0, seconds)
-
-        log.info(
-            "%s：等待 %.1f 秒",
-            message,
-            seconds,
-        )
-
-        if seconds > 0:
-            time.sleep(seconds)
+        if seconds > 0: time.sleep(seconds)
 
     def _sleep_poll(self) -> None:
-        time.sleep(
-            max(
-                0.05,
-                float(self._poll_seconds),
-            )
-        )
+        time.sleep(max(0.05, float(self._poll_seconds)))
