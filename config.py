@@ -132,7 +132,7 @@ JOINING_SCREEN_SIMILARITY_THRESHOLD: float = 0.97
 # ----------------------------
 MAX_KILLS = 0           # 最大击杀数限制
 KD_LIMIT = 4.0           # 最大 KD 限制
-KD_MIN_KILLS = 30        # 击杀数达到多少后，才开始检测 KD 限制
+KD_MIN_KILLS = 40        # 击杀数达到多少后，才开始检测 KD 限制
 
 VEHICLES_STAR_LIMIT=50
 SINGLE_PLAYER_VEHICLES_SCORE_LIMIT=125
