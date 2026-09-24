@@ -226,24 +226,94 @@ class GameDataCollector:
             return None
         return self.current_map_name_cn
 
+    # def collect_ingame_map_name(self, screenshot: np.ndarray) -> str | None:
+    #     """【新增】读取游戏内按 ESC 呼出的暂停菜单中的地图名称"""
+    #     if not self._validate_screenshot(screenshot):
+    #         return None
+    #
+    #     # 默认给一个大概在屏幕右上角或中上方的缺省坐标，你可以在 config.py 中覆盖它
+    #     # 这里缺省值 (100, 50, 600, 150) 仅作占位，请根据你的分辨率实际调整
+    #     box = getattr(config, "INGAME_MAP_NAME_REGION", (100, 50, 600, 150))
+    #
+    #     try:
+    #         region = self._crop(screenshot, box)
+    #
+    #         # 对游戏内菜单截图可适当做放大处理以提高识别率
+    #         enlarged = cv2.resize(region, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+    #         gray = cv2.cvtColor(enlarged, cv2.COLOR_BGR2GRAY) if len(enlarged.shape) == 3 else enlarged
+    #
+    #         raw_text = self._ocr.recognize(gray)
+    #         raw_text = str(raw_text or "").strip()
+    #     except Exception as error:
+    #         log.exception("游戏内暂停菜单地图名称 OCR 失败：%s", error)
+    #         return None
+    #
+    #     if not raw_text:
+    #         log.warning("[详情] 游戏内 ESC 菜单地图 OCR 结果为空")
+    #         return None
+    #
+    #     map_text = self._clean_loading_map_text(raw_text)
+    #     if not map_text:
+    #         return None
+    #
+    #     map_name_en = get_map_name_en(map_text)
+    #     if map_name_en is None:
+    #         log.warning("[详情] 无法匹配游戏内地图名称：OCR 原文=%r，清洗后=%r", raw_text, map_text)
+    #         return None
+    #
+    #     self.current_map_name_en = map_name_en
+    #     self.current_map_name_cn = get_map_name_cn(map_name_en)
+    #
+    #     log.info(
+    #         f"[详情] 游戏内 ESC 地图补救识别成功: 英文名='{self.current_map_name_en}', 中文名='{self.current_map_name_cn}'")
+    #     return self.current_map_name_en
+
     def collect_ingame_map_name(self, screenshot: np.ndarray) -> str | None:
-        """【新增】读取游戏内按 ESC 呼出的暂停菜单中的地图名称"""
+        """【新增】读取游戏内按 ESC 呼出的暂停菜单中的地图名称 (附带调试与强制终止)"""
         if not self._validate_screenshot(screenshot):
             return None
 
         # 默认给一个大概在屏幕右上角或中上方的缺省坐标，你可以在 config.py 中覆盖它
-        # 这里缺省值 (100, 50, 600, 150) 仅作占位，请根据你的分辨率实际调整
-        box = getattr(config, "INGAME_MAP_NAME_REGION", (100, 50, 600, 150))
+        box = getattr(config, "INGAME_MAP_NAME_REGION", (1560, 30, 1880, 53))
 
         try:
             region = self._crop(screenshot, box)
 
-            # 对游戏内菜单截图可适当做放大处理以提高识别率
-            enlarged = cv2.resize(region, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+            # ==========================================
+            # 🚀 高阶 OCR 图像预处理流水线
+            # ==========================================
+            enlarged = cv2.resize(region, None, fx=3.5, fy=3.5, interpolation=cv2.INTER_CUBIC)
             gray = cv2.cvtColor(enlarged, cv2.COLOR_BGR2GRAY) if len(enlarged.shape) == 3 else enlarged
+            gray = cv2.normalize(gray, None, 0, 255, cv2.NORM_MINMAX)
+            sharpen_kernel = np.array([[0, -1, 0], [-1, 5, -1], [0, -1, 0]], dtype=np.float32)
+            sharpened = cv2.filter2D(gray, -1, sharpen_kernel)
+            _, processed_img = cv2.threshold(sharpened, 160, 255, cv2.THRESH_BINARY_INV)
 
-            raw_text = self._ocr.recognize(gray)
+            # # ==========================================
+            # # 🛑 调试专用：保存截图并立刻终止程序
+            # # ==========================================
+            # import os  # 这里只导入 os 即可，cv2 文件开头已经有了
+            #
+            # # 1. 保存原图切片 (用来检查坐标是否正确)
+            # cv2.imwrite("debug_map_name_original.png", region)
+            # # 2. 保存处理后的切片 (用来检查 OCR 能否看清)
+            # cv2.imwrite("debug_map_name_processed.png", processed_img)
+            #
+            # print("\n" + "=" * 60)
+            # print("🛑 [调试中断] 已经截取地图名称区域并强制停止程序！")
+            # print(f"当前使用的坐标 (INGAME_MAP_NAME_REGION) 为: {box}")
+            # print("请去程序主目录下查看以下两张图片：")
+            # print("  1. debug_map_name_original.png  (你实际切下来的位置)")
+            # print("  2. debug_map_name_processed.png (经过黑白强化后喂给OCR的图)")
+            # print("=" * 60 + "\n")
+            #
+            # # os._exit(0) 会无视任何 try-except，瞬间杀掉当前进程和所有线程
+            # os._exit(0)
+            # # ==========================================
+
+            raw_text = self._ocr.recognize(processed_img)
             raw_text = str(raw_text or "").strip()
+
         except Exception as error:
             log.exception("游戏内暂停菜单地图名称 OCR 失败：%s", error)
             return None
@@ -265,7 +335,7 @@ class GameDataCollector:
         self.current_map_name_cn = get_map_name_cn(map_name_en)
 
         log.info(
-            f"[详情] 游戏内 ESC 地图补救识别成功: 英文名='{self.current_map_name_en}', 中文名='{self.current_map_name_cn}'")
+            f"[详情] 游戏内 ESC 地图补救识别成功: 英文名='{self.current_map_name_en}', 中文名='{self.current_map_name_cn}' (OCR原文: '{raw_text}')")
         return self.current_map_name_en
 
     @staticmethod
