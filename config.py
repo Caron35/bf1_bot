@@ -162,7 +162,7 @@ STEAL_BASE_ADVANTAGE_SCORE_GAP = 100
 # 3. 服务器不平衡检测 (Server Imbalance)
 # ----------------------------
 # 优势方分数不满该值时，以下三种服务器不平衡检测才生效。
-SCORE_IMBALANCE_MAX_ADVANTAGE_SCORE = 700
+SCORE_IMBALANCE_MAX_ADVANTAGE_SCORE = 900
 
 # ① 比分不平衡：双方分差达到或超过该值
 SCORE_GAP_THRESHOLD = 200

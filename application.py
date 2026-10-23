@@ -125,6 +125,18 @@ class Application:
             self._status.updated_at = datetime.now()
             self._overlay.update(self._status)
 
+    def _clear_map_cache(self) -> None:
+        """【新增】清除地图缓存，防止换图或掉线后保留上一局的地图数据"""
+        with self._status_lock:
+            # 不覆盖 "等待入局后获取..." 这种提示性文字
+            if self._status.map_name != "等待入局后获取...":
+                self._status.map_name = ""
+
+        if hasattr(self._collector, "current_map_name_en"):
+            self._collector.current_map_name_en = None
+        if hasattr(self._collector, "current_map_name_cn"):
+            self._collector.current_map_name_cn = None
+
     def start(self) -> None:
         """启动悬浮窗及鼠标四角停止监控。"""
         self._corner_stop_monitor.start()
@@ -452,6 +464,26 @@ class Application:
 
     def _on_state_machine_update(self, state: GameState, message: str) -> None:
         self._update_status(game_state=state, next_action=message)
+
+        # ==============================================================
+        # 【新增逻辑】：脱离对局时自动清除地图缓存
+        # ==============================================================
+        # 只要状态属于下面这几个“安全状态”，地图就不会发生改变。
+        safe_map_states = {
+            GameState.SPECTATING,
+            GameState.SPECTATING_BUT_1P,
+            GameState.SPECTATING_BUT_NOBODY,
+            GameState.SPECTATING_BUT_TABLE_TOP,
+            GameState.UNKNOWN,  # UNKNOWN 可能是由于一瞬间截错图引起的，不作为地图失效的依据
+            GameState.FOCUS_LOST  # 失去焦点地图也没变
+        }
+
+        # 如果状态属于 LOADING (黑屏)、JOINING、MAIN_MENU 等脱离了对局的状态
+        if state not in safe_map_states:
+            if self._collector.get_current_map_name_en() is not None:
+                log.info("检测到游戏处于过渡或掉线状态 [%s]，自动清除上一局的地图缓存。", state.value)
+                self._clear_map_cache()
+        # ==============================================================
 
     def _reset_scan_status(self) -> None:
         self._status.has_violation = False

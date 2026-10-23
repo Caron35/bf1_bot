@@ -214,10 +214,10 @@ STATE_KEYWORDS: dict[
         "STANDARD ISSUE RIFLES",
         'SERVER INFO'
     ),
-
     "FAVORITE_SERVER": (
         "NOOBONLY",
-        "10970733230670"
+
+        "1147393",
     ),
 
     "SERVER_BROWSER": (
